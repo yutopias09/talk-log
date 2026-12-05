@@ -1,3 +1,4 @@
+import { isSolo } from "../lib/group";
 import { useMemo, useState } from "react";
 import { BarSeries } from "../components/charts";
 import { Card, CardHead, Kpi, SplitBar, StatRow } from "../components/ui";
@@ -17,7 +18,9 @@ export function MonthlyView({ chat }: BaseViewProps) {
   const diff = last && prev ? last.total - prev.total : 0;
 
   // 今月の目標：データの最後の月を「今月」として、目標までの進み具合と月末の見込みを出す
-  const [goal, setGoal] = useStoredState<number>("talklog-monthly-goal", 500);
+  const [goal, setGoal] = useStoredState<number>("talklog-monthly-goal", 500, (v) =>
+    typeof v === "number" && Number.isFinite(v) && v >= 1 ? Math.min(999999, Math.round(v)) : undefined,
+  );
   const [goalDraft, setGoalDraft] = useState(String(goal));
   const lastDate = chat.RAW[chat.RAW.length - 1]?.date || "";
   const dayOfMonth = lastDate ? parseInt(lastDate.slice(8, 10), 10) : 1;
@@ -128,7 +131,7 @@ export function MonthlyView({ chat }: BaseViewProps) {
                     {fmtInt(m.total)} <span className="faint small">件</span>
                   </span>
                 </div>
-                <SplitBar a={m.a} b={m.b} aLabel={chat.names.a} bLabel={chat.names.b} />
+                {!isSolo(chat) && <SplitBar a={m.a} b={m.b} aLabel={chat.names.a} bLabel={chat.names.b} />}
                 <div className="small muted" style={{ marginTop: 6 }}>
                   {m.days} 日・いちばん多い日 {fmtDateJP(m.topDay.date)}（{fmtInt(m.topDay.total)}件）
                 </div>

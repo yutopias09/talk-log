@@ -2,9 +2,11 @@ import { useMemo, useState } from "react";
 import { Icon } from "../components/Icon";
 import { Card, CardHead, EmptyState, Segmented } from "../components/ui";
 import { wordRanking } from "../lib/analytics";
+import { useWordsReadyFor } from "../lib/wordIndex";
 import { fmtDateJP, fmtInt } from "../lib/format";
 import type { MsgType } from "../lib/types";
 import type { ViewProps } from "./types";
+import { whoClass, isSolo } from "../lib/group";
 
 type TypeFilter = "all" | MsgType;
 
@@ -37,7 +39,8 @@ export function SearchView({ chat, stats }: ViewProps) {
   const [type, setType] = useState<TypeFilter>("all");
   const [limit, setLimit] = useState(80);
 
-  const popular = useMemo(() => wordRanking(messagesInRange, 10), [messagesInRange]);
+  const wordsOk = useWordsReadyFor(chat.messages, messagesInRange);
+  const popular = useMemo(() => (wordsOk ? wordRanking(messagesInRange, 10) : []), [wordsOk, messagesInRange]);
 
   const results = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -73,17 +76,21 @@ export function SearchView({ chat, stats }: ViewProps) {
         </div>
 
         <div className="row" style={{ marginTop: 12, justifyContent: "space-between" }}>
-          <Segmented
-            options={[
-              { key: "all", label: "全員" },
-              { key: "a", label: chat.names.a },
-              { key: "b", label: chat.names.b },
-            ]}
-            value={sender}
-            onChange={setSender}
-            ariaLabel="送信者で絞り込む"
-            small
-          />
+          {isSolo(chat) ? (
+            <span />
+          ) : (
+            <Segmented
+              options={[
+                { key: "all", label: "全員" },
+                { key: "a", label: chat.names.a },
+                { key: "b", label: chat.names.b },
+              ]}
+              value={sender}
+              onChange={setSender}
+              ariaLabel="送信者で絞り込む"
+              small
+            />
+          )}
           <Segmented
             options={TYPE_OPTIONS}
             value={type}
@@ -134,7 +141,7 @@ export function SearchView({ chat, stats }: ViewProps) {
                   <span className="msg-date">
                     {fmtDateJP(m.date)} {m.time}
                   </span>
-                  <span className={`msg-sender ${m.sender === chat.names.a ? "a" : "b"}`}>{m.sender}</span>
+                  <span className={`msg-sender ${whoClass(m.sender, chat.names)}`}>{m.sender}</span>
                   <span className={`msg-text ${m.type !== "text" ? "msg-type" : ""}`}>
                     <Highlight text={m.content} query={query} />
                   </span>

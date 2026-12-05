@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { MiniBars } from "../components/charts";
 import { Icon } from "../components/Icon";
 import { Card, CardHead, EmptyState, Segmented } from "../components/ui";
@@ -10,6 +10,62 @@ import { downloadBlob } from "../lib/share";
 import { useStoredState } from "../lib/useStats";
 import type { DayStat, Message } from "../lib/types";
 import type { ViewProps } from "./types";
+import { whoClass, isSolo } from "../lib/group";
+
+const NO_HOURS: number[] = new Array(24).fill(0);
+
+/**
+ * 日別の一覧の1行。「さらに表示」で並べる数が増えても、増えた行だけを作る（前の行は作り直さない）
+ */
+const DayRow = memo(function DayRow({
+  d,
+  hours,
+  selected,
+  fav,
+  hasMemo,
+  nameA,
+  nameB,
+  solo,
+  onToggle,
+}: {
+  d: DayStat;
+  hours: number[];
+  selected: boolean;
+  fav: boolean;
+  hasMemo: boolean;
+  nameA: string;
+  nameB: string;
+  solo: boolean;
+  onToggle: (date: string) => void;
+}) {
+  return (
+    <button
+      type="button"
+      className="day-row"
+      style={selected ? { borderColor: "var(--a)", background: "var(--a-soft)" } : undefined}
+      onClick={() => onToggle(d.date)}
+      aria-expanded={selected}
+    >
+      <span className="day-date">
+        {fmtDateJP(d.date)}
+        {fav && <span className="day-badge" aria-label="お気に入り">💕</span>}
+        {hasMemo && <span className="day-badge" aria-label="メモあり">📝</span>}
+        <small>{fmtWeekday(d.date)}曜日</small>
+      </span>
+      <span className="day-spark">
+        <MiniBars values={hours} color="var(--a)" />
+      </span>
+      <span className="day-total">
+        {fmtInt(d.total)} 件
+        {!solo && (
+          <small>
+            {nameA} {d.a}・{nameB} {d.b}
+          </small>
+        )}
+      </span>
+    </button>
+  );
+});
 
 type SortKey = "new" | "old" | "most";
 type WhoKey = "all" | "a" | "b";
@@ -17,6 +73,18 @@ type WhoKey = "all" | "a" | "b";
 interface DayNotes {
   fav: string[];
   memo: Record<string, string>;
+}
+
+/** 保存したお気に入り・メモの形を確かめる（壊れた部分は捨てる） */
+function normalizeNotes(v: unknown): DayNotes | undefined {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return undefined;
+  const o = v as Record<string, unknown>;
+  const fav = Array.isArray(o.fav) ? o.fav.filter((d): d is string => typeof d === "string") : [];
+  const memo: Record<string, string> = {};
+  if (o.memo && typeof o.memo === "object" && !Array.isArray(o.memo)) {
+    for (const [k, x] of Object.entries(o.memo as Record<string, unknown>)) if (typeof x === "string" && k !== "__proto__") memo[k] = x;
+  }
+  return { fav, memo };
 }
 
 function lowerBound(arr: Message[], date: string): number {
@@ -46,8 +114,9 @@ export function HistoryView({ chat, stats }: ViewProps) {
   const detailRef = useRef<HTMLDivElement>(null);
 
   // お気に入りとメモは、トークごとにこの端末へ保存する
-  const notesKey = `talklog-notes:${chat.chatTitle || ""}:${chat.names.a}:${chat.names.b}`;
-  const [notes, setNotes] = useStoredState<DayNotes>(notesKey, { fav: [], memo: {} });
+  // 保存の名前は、グループで「比べる2人」を変えても変わらないよう、多い順の上位2人で決める（2人のトークは今まで通り）
+  const notesKey = `talklog-notes:${chat.chatTitle || ""}:${chat.members?.[0]?.name ?? chat.names.a}:${chat.members?.[1]?.name ?? chat.names.b}`;
+  const [notes, setNotes] = useStoredState<DayNotes>(notesKey, { fav: [], memo: {} }, normalizeNotes);
   const favSet = useMemo(() => new Set(notes.fav || []), [notes.fav]);
   const memo = notes.memo || {};
   const [memoDraft, setMemoDraft] = useState("");
@@ -103,6 +172,15 @@ export function HistoryView({ chat, stats }: ViewProps) {
       requestAnimationFrame(() => detailRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }));
     }
   };
+
+  // 一覧の行を押したとき（開いている日をもう一度押したら閉じる）。行を作り直さなくて済むよう、関数は同じものを渡し続ける
+  const selectedRef = useRef(selected);
+  selectedRef.current = selected;
+  const onRowToggle = useCallback((date: string) => {
+    if (selectedRef.current === date) setSelected(null);
+    else setSelected(date);
+  }, []);
+  const solo = isSolo(chat);
 
   const toggleFav = (date: string) => {
     const next = favSet.has(date) ? (notes.fav || []).filter((d) => d !== date) : [...(notes.fav || []), date];
@@ -237,17 +315,19 @@ export function HistoryView({ chat, stats }: ViewProps) {
               aria-label="メッセージを絞り込む"
             />
           </div>
-          <Segmented
-            options={[
-              { key: "all", label: "全員" },
-              { key: "a", label: chat.names.a },
-              { key: "b", label: chat.names.b },
-            ]}
-            value={who}
-            onChange={setWho}
-            ariaLabel="送信者で絞り込む"
-            small
-          />
+          {!isSolo(chat) && (
+            <Segmented
+              options={[
+                { key: "all", label: "全員" },
+                { key: "a", label: chat.names.a },
+                { key: "b", label: chat.names.b },
+              ]}
+              value={who}
+              onChange={setWho}
+              ariaLabel="送信者で絞り込む"
+              small
+            />
+          )}
         </div>
 
         {rows.length === 0 ? (
@@ -257,36 +337,20 @@ export function HistoryView({ chat, stats }: ViewProps) {
         ) : (
           <>
             <div className="day-list">
-              {rows.slice(0, limit).map((d) => {
-                const hours = hourlyMap.get(d.date) || new Array(24).fill(0);
-                const isSel = selected === d.date;
-                return (
-                  <button
-                    key={d.date}
-                    type="button"
-                    className="day-row"
-                    style={isSel ? { borderColor: "var(--a)", background: "var(--a-soft)" } : undefined}
-                    onClick={() => (isSel ? setSelected(null) : openDay(d.date, false))}
-                    aria-expanded={isSel}
-                  >
-                    <span className="day-date">
-                      {fmtDateJP(d.date)}
-                      {favSet.has(d.date) && <span className="day-badge" aria-label="お気に入り">💕</span>}
-                      {memo[d.date] && <span className="day-badge" aria-label="メモあり">📝</span>}
-                      <small>{fmtWeekday(d.date)}曜日</small>
-                    </span>
-                    <span className="day-spark">
-                      <MiniBars values={hours} color="var(--a)" />
-                    </span>
-                    <span className="day-total">
-                      {fmtInt(d.total)} 件
-                      <small>
-                        {chat.names.a} {d.a}・{chat.names.b} {d.b}
-                      </small>
-                    </span>
-                  </button>
-                );
-              })}
+              {rows.slice(0, limit).map((d) => (
+                <DayRow
+                  key={d.date}
+                  d={d}
+                  hours={hourlyMap.get(d.date) || NO_HOURS}
+                  selected={selected === d.date}
+                  fav={favSet.has(d.date)}
+                  hasMemo={!!memo[d.date]}
+                  nameA={chat.names.a}
+                  nameB={chat.names.b}
+                  solo={solo}
+                  onToggle={onRowToggle}
+                />
+              ))}
             </div>
             {rows.length > limit && (
               <div style={{ textAlign: "center", marginTop: 14 }}>
@@ -341,7 +405,7 @@ export function HistoryView({ chat, stats }: ViewProps) {
                 {selectedMessages.map((m, i) => (
                   <div className="msg-row" key={i}>
                     <span className="msg-date">{m.time}</span>
-                    <span className={`msg-sender ${m.sender === chat.names.a ? "a" : "b"}`}>{m.sender}</span>
+                    <span className={`msg-sender ${whoClass(m.sender, chat.names)}`}>{m.sender}</span>
                     <span className={`msg-text ${m.type !== "text" ? "msg-type" : ""}`}>{m.content}</span>
                   </div>
                 ))}

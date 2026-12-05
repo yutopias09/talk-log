@@ -11,6 +11,7 @@ import {
 } from "../lib/analytics";
 import { fmtDateJP, fmtDuration, fmtInt, fmtNum } from "../lib/format";
 import type { ViewProps } from "./types";
+import { isSolo, whoClass } from "../lib/group";
 
 const TYPE_LABEL: Record<TypeKey, string> = {
   text: "テキスト",
@@ -60,21 +61,28 @@ export function DetailView({ chat, stats }: ViewProps) {
       : ((replies.avgA ?? 0) * (replies.avgA !== null ? 1 : 0) + (replies.avgB ?? 0) * (replies.avgB !== null ? 1 : 0)) /
         ((replies.avgA !== null ? 1 : 0) + (replies.avgB !== null ? 1 : 0));
 
+  const solo = isSolo(chat);
+
   return (
     <div className="stack">
       <div className="grid grid-4">
         <Kpi label="1日の文字数" icon="file" value={fmtInt(summary.avgChars)} unit="字" foot={<span>打った文字の量</span>} />
         <Kpi label="1日のメッセージ" icon="message" value={fmtNum(summary.avg)} unit="件" foot={<span>{sliced.length} 日間の平均</span>} />
-        <Kpi
-          label="平均返信時間"
-          icon="clock"
-          value={avgReply === null ? "—" : fmtDuration(avgReply)}
-          foot={<span>{fmtInt(replies.totalReplies)} 回の返信から</span>}
-        />
+        {solo ? (
+          <Kpi label="1件あたりの文字数" icon="clock" value={summary.total ? fmtNum(summary.chars / summary.total, 1) : "—"} unit="字" foot={<span>テキストも写真も含めた平均</span>} />
+        ) : (
+          <Kpi
+            label="平均返信時間"
+            icon="clock"
+            value={avgReply === null ? "—" : fmtDuration(avgReply)}
+            foot={<span>{fmtInt(replies.totalReplies)} 回の返信から</span>}
+          />
+        )}
         <Kpi label="テキストの割合" icon="detail" value={`${textRate}%`} foot={<span>スタンプ・写真を除く</span>} />
       </div>
 
       <div className="grid grid-main">
+        {!solo && (
         <Card>
           <CardHead title="返信スピード" sub="相手のメッセージに返すまでの時間" icon="zap" />
           <BarList
@@ -93,6 +101,7 @@ export function DetailView({ chat, stats }: ViewProps) {
             />
           </div>
         </Card>
+        )}
 
         <Card>
           <CardHead title="生活タイプ" sub="よく話す時間帯と曜日の傾向" icon="clock" />
@@ -102,7 +111,9 @@ export function DetailView({ chat, stats }: ViewProps) {
                 ["a", chat.names.a, life.a],
                 ["b", chat.names.b, life.b],
               ] as const
-            ).map(([who, name, info]) => (
+            )
+              .filter(([who]) => !solo || who === "a")
+              .map(([who, name, info]) => (
               <div
                 key={who}
                 style={{
@@ -174,8 +185,8 @@ export function DetailView({ chat, stats }: ViewProps) {
             {hot.highlights.map((m, i) => (
               <div
                 key={i}
-                className={`bubble ${m.sender === chat.names.a ? "a" : "b"}`}
-                style={{ alignSelf: m.sender === chat.names.a ? "flex-start" : "flex-end" }}
+                className={`bubble ${whoClass(m.sender, chat.names)}`}
+                style={{ alignSelf: m.sender === chat.names.b ? "flex-end" : "flex-start" }}
               >
                 <div className="bubble-meta">
                   <span>{m.sender}</span>

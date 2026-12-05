@@ -1,22 +1,52 @@
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { AreaTrend, BarSeries } from "../components/charts";
 import { Icon } from "../components/Icon";
+import { CountUp } from "../components/CountUp";
 import { Card, CardHead, SplitBar, StatRow, TrendBadge } from "../components/ui";
-import { hotConversation, WEEKDAY_LABELS } from "../lib/analytics";
+import { hotConversation, hotConversationReady, WEEKDAY_LABELS } from "../lib/analytics";
+import { userBusy } from "../lib/busy";
 import { fmtDateJP, fmtInt, fmtNum, fmtRange } from "../lib/format";
 import { localToday, onThisDay } from "../lib/insights";
 import type { ViewKey } from "../nav";
 import type { ViewProps } from "./types";
+import { isGroup, isSolo, memberColor, memberCountsIn, whoClass } from "../lib/group";
 
 export function OverviewView({ chat, stats, onGo }: ViewProps & { onGo?: (v: ViewKey) => void }) {
   // ○年前の今日：あれば概要のいちばん上でお知らせ
   const memory = useMemo(() => onThisDay(chat, localToday())[0] || null, [chat]);
   const memoryPreview = memory?.messages.find((m) => m.type === "text" && !m.content.startsWith("☎"));
   const { summary, sliced, trend, weekday, hourly, peakHour, topWeekday, weekly } = stats;
+  // 盛り上がった話は計算に少し時間がかかるので、まだ計算していなければ、ほかを先に表示してから計算する
+  const [hotFor, setHotFor] = useState<object | null>(null);
+  const hotReady = hotFor === stats.messagesInRange || hotConversationReady(stats.messagesInRange, stats.startDate);
+  useEffect(() => {
+    if (hotReady) return;
+    const target = stats.messagesInRange;
+    let t: ReturnType<typeof setTimeout> | undefined;
+    // 画面を触っているあいだは待つ（読み込んですぐスクロールしても、かくつかないように）
+    const tryNow = () => {
+      if (userBusy()) t = setTimeout(tryNow, 150);
+      else setHotFor(target);
+    };
+    const raf = requestAnimationFrame(() => {
+      t = setTimeout(tryNow, 0);
+    });
+    return () => {
+      cancelAnimationFrame(raf);
+      if (t) clearTimeout(t);
+    };
+  }, [hotReady, stats.messagesInRange]);
   const hot = useMemo(
-    () => hotConversation(stats.messagesInRange, stats.startDate),
-    [stats.messagesInRange, stats.startDate],
+    () => (hotReady ? hotConversation(stats.messagesInRange, stats.startDate) : undefined),
+    [hotReady, stats.messagesInRange, stats.startDate],
   );
+
+  // グループ：この期間のメンバーごとの割合（上位5人＋その他）
+  const group = isGroup(chat);
+  const memberList = useMemo(() => (group ? memberCountsIn(stats.messagesInRange) : []), [group, stats.messagesInRange]);
+  const memberTotal = Math.max(1, memberList.reduce((n, m) => n + m.count, 0));
+  const memberTop = memberList.slice(0, 5);
+  const memberOther = memberList.slice(5).reduce((n, m) => n + m.count, 0);
 
   const rangeLabel = sliced.length
     ? fmtRange(sliced[0].date, sliced[sliced.length - 1].date)
@@ -24,6 +54,14 @@ export function OverviewView({ chat, stats, onGo }: ViewProps & { onGo?: (v: Vie
 
   return (
     <div className="stack">
+      {chat.ownOnly && (
+        <div className="own-only-note" role="note">
+          <Icon name="info" size={16} />
+          <span>
+            Discordの公式データには、<strong>自分が送ったメッセージだけ</strong>が入っています。相手の発言は含まれないので、{chat.names.a === "あなた" ? "あなた" : `「${chat.names.a}」さん`}の発言の傾向として見てください。
+          </span>
+        </div>
+      )}
       {memory && onGo && (
         <button type="button" className="memory-banner" onClick={() => onGo("memories")}>
           <span className="memory-banner-emoji" aria-hidden="true">
@@ -49,7 +87,7 @@ export function OverviewView({ chat, stats, onGo }: ViewProps & { onGo?: (v: Vie
             この期間のやりとり
           </div>
           <div className="hero-stat">
-            {fmtInt(summary.total)}
+            <CountUp value={summary.total} />
             <span className="unit">件</span>
           </div>
           <div className="kpi-foot">
@@ -117,14 +155,61 @@ export function OverviewView({ chat, stats, onGo }: ViewProps & { onGo?: (v: Vie
         </Card>
 
         <div className="stack">
-          <Card>
-            <CardHead title="ふたりの割合" icon="users" />
-            <SplitBar a={summary.a} b={summary.b} aLabel={chat.names.a} bLabel={chat.names.b} />
-            <div className="stat-list" style={{ marginTop: 14 }}>
-              <StatRow label={chat.names.a} value={`${fmtInt(summary.a)} 件`} />
-              <StatRow label={chat.names.b} value={`${fmtInt(summary.b)} 件`} />
-            </div>
-          </Card>
+          {group ? (
+            <Card>
+              <CardHead
+                title="メンバーの割合"
+                icon="users"
+                right={
+                  onGo && (
+                    <button type="button" className="btn btn-ghost btn-sm" onClick={() => onGo("members")}>
+                      メンバー
+                      <Icon name="chevron-right" size={14} />
+                    </button>
+                  )
+                }
+              />
+              <div className="meter" aria-label="メンバーごとの割合">
+                {memberTop.map((m) => (
+                  <i key={m.name} style={{ width: `${(m.count / memberTotal) * 100}%`, background: memberColor(chat, m.name) }} />
+                ))}
+                {memberOther > 0 && <i style={{ width: `${(memberOther / memberTotal) * 100}%`, background: "var(--m-other)" }} />}
+              </div>
+              <div className="stat-list" style={{ marginTop: 14 }}>
+                {memberTop.map((m) => (
+                  <StatRow
+                    key={m.name}
+                    label={
+                      <span className="row" style={{ gap: 6 }}>
+                        <i className="member-dot" style={{ background: memberColor(chat, m.name) }} aria-hidden="true" />
+                        {m.name}
+                      </span>
+                    }
+                    value={`${fmtInt(m.count)} 件・${fmtNum((m.count / memberTotal) * 100, 1)}%`}
+                  />
+                ))}
+                {memberOther > 0 && <StatRow label="その他のメンバー" value={`${fmtInt(memberOther)} 件`} />}
+              </div>
+            </Card>
+          ) : isSolo(chat) ? (
+            <Card>
+              <CardHead title="あなたの発言" icon="users" />
+              <div className="stat-list">
+                <StatRow label="送ったメッセージ" value={`${fmtInt(summary.a)} 件`} />
+                <StatRow label="打った文字数" value={`${fmtInt(summary.chars)} 字`} />
+                <StatRow label="1件あたりの文字数" value={`${summary.a ? fmtNum(summary.chars / summary.a, 1) : "—"} 字`} />
+              </div>
+            </Card>
+          ) : (
+            <Card>
+              <CardHead title="ふたりの割合" icon="users" />
+              <SplitBar a={summary.a} b={summary.b} aLabel={chat.names.a} bLabel={chat.names.b} />
+              <div className="stat-list" style={{ marginTop: 14 }}>
+                <StatRow label={chat.names.a} value={`${fmtInt(summary.a)} 件`} />
+                <StatRow label={chat.names.b} value={`${fmtInt(summary.b)} 件`} />
+              </div>
+            </Card>
+          )}
 
           <Card>
             <CardHead title="ハイライト" icon="sparkles" />
@@ -171,13 +256,17 @@ export function OverviewView({ chat, stats, onGo }: ViewProps & { onGo?: (v: Vie
             icon="flame"
             right={<span className="pill accent">自動検出</span>}
           />
-          {hot ? (
+          {hot === undefined ? (
+            <div className="chart-empty" style={{ minHeight: 200 }}>
+              盛り上がった話をさがしています…
+            </div>
+          ) : hot ? (
             <div className="bubble-list">
               {hot.highlights.map((m, i) => (
                 <div
                   key={i}
-                  className={`bubble ${m.sender === chat.names.a ? "a" : "b"}`}
-                  style={{ alignSelf: m.sender === chat.names.a ? "flex-start" : "flex-end" }}
+                  className={`bubble ${whoClass(m.sender, chat.names)}`}
+                  style={{ alignSelf: m.sender === chat.names.b ? "flex-end" : "flex-start" }}
                 >
                   <div className="bubble-meta">
                     <span>{m.sender}</span>

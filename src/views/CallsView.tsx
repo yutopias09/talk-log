@@ -1,3 +1,4 @@
+import { isSolo } from "../lib/group";
 import { useMemo } from "react";
 import { BarSeries } from "../components/charts";
 import { BarList, Card, CardHead, EmptyState, Kpi, SplitBar, StatRow } from "../components/ui";
@@ -67,6 +68,7 @@ export function CallsView({ chat }: BaseViewProps) {
           )}
         </Card>
 
+        {!isSolo(chat) && (
         <Card>
           <CardHead title="かけるのはどっち？" sub="通話を始めた回数" icon="users" />
           <SplitBar a={byCaller[0].count} b={byCaller[1].count} aLabel={byCaller[0].name} bLabel={byCaller[1].name} />
@@ -79,6 +81,7 @@ export function CallsView({ chat }: BaseViewProps) {
             ))}
           </div>
         </Card>
+        )}
       </div>
 
       <div className="grid grid-2">

@@ -1,4 +1,4 @@
-import { useDeferredValue, useMemo, useState } from "react";
+import { useDeferredValue, useEffect, useMemo, useState } from "react";
 import { AreaTrend } from "../components/charts";
 import { Icon } from "../components/Icon";
 import { Card, CardHead, EmptyState, PersonChip, SplitBar, StatRow } from "../components/ui";
@@ -6,18 +6,28 @@ import { wordRanking } from "../lib/analytics";
 import { fmtDateJP, fmtInt } from "../lib/format";
 import { sharedLinks, signatureWords, wordTrend } from "../lib/insights";
 import { playTick } from "../lib/feedback";
-import { useStoredState } from "../lib/useStats";
+import { normalizeTrendWord, TREND_WORD_MAX, useStoredState } from "../lib/useStats";
+import { useWordsReady } from "../lib/wordIndex";
+import { isGroup, isSolo } from "../lib/group";
 import type { BaseViewProps } from "./types";
 
 export function WordsView({ chat }: BaseViewProps) {
   const { names } = chat;
-  const top = useMemo(() => wordRanking(chat.messages, 8), [chat.messages]);
-  const [word, setWord] = useStoredState<string>("talklog-word-trend", "");
+  const group = isGroup(chat);
+  // トーク全体の言葉は裏で下ごしらえしておき、終わるまでは「集計中」を出す（画面が固まらないように）
+  const wordsReady = useWordsReady(chat.messages);
+  const top = useMemo(() => (wordsReady ? wordRanking(chat.messages, 8) : []), [wordsReady, chat.messages]);
+  const [word, setWord] = useStoredState<string>("talklog-word-trend", "", normalizeTrendWord);
   const [draft, setDraft] = useState(word || top[0]?.word || "");
   const current = useDeferredValue((word || top[0]?.word || "").trim());
   const trend = useMemo(() => (current ? wordTrend(chat, current) : null), [chat, current]);
+  // 集計が終わってから、いちばん使った言葉を入力欄に入れておく
+  const topWord = top[0]?.word || "";
+  useEffect(() => {
+    if (topWord && !word) setDraft((d) => d || topWord);
+  }, [topWord, word]);
 
-  const sig = useMemo(() => signatureWords(chat.messages, names, 8), [chat.messages, names]);
+  const sig = useMemo(() => (wordsReady ? signatureWords(chat.messages, names, 8) : null), [wordsReady, chat.messages, names]);
   const links = useMemo(() => sharedLinks(chat.messages), [chat.messages]);
   const kinds = useMemo(() => {
     const m = new Map<string, number>();
@@ -29,12 +39,13 @@ export function WordsView({ chat }: BaseViewProps) {
   const shownLinks = kind === "all" ? links : links.filter((l) => l.kind === kind);
 
   const apply = (w: string) => {
+    w = w.slice(0, TREND_WORD_MAX);
     setDraft(w);
     setWord(w);
     playTick(659.25, 0.05);
   };
 
-  const total = trend ? trend.totalA + trend.totalB : 0;
+  const total = trend ? trend.totalA + trend.totalB + trend.totalO : 0;
 
   return (
     <div className="stack">
@@ -55,6 +66,7 @@ export function WordsView({ chat }: BaseViewProps) {
               type="search"
               value={draft}
               placeholder="例：好き、ねむい、ラーメン"
+              maxLength={TREND_WORD_MAX}
               onChange={(e) => setDraft(e.target.value)}
               aria-label="調べる言葉"
             />
@@ -73,7 +85,11 @@ export function WordsView({ chat }: BaseViewProps) {
           </div>
         )}
 
-        {!trend || total === 0 ? (
+        {!current && !wordsReady ? (
+          <p className="small muted" role="status" style={{ margin: "6px 0 2px" }}>
+            よく使う言葉を集計しています…
+          </p>
+        ) : !trend || total === 0 ? (
           <EmptyState icon="search" title={current ? `「${current}」はトークに出てきませんでした` : "言葉を入れてください"} />
         ) : (
           <>
@@ -86,17 +102,23 @@ export function WordsView({ chat }: BaseViewProps) {
                 </div>
               </div>
               <div style={{ flex: "1 1 220px" }}>
-                <SplitBar a={trend.totalA} b={trend.totalB} aLabel={names.a} bLabel={names.b} />
+                {!isSolo(chat) && <SplitBar a={trend.totalA} b={trend.totalB} aLabel={names.a} bLabel={names.b} />}
+                {group && trend.totalO > 0 && (
+                  <div className="small muted" style={{ marginTop: 6 }}>
+                    ほかのメンバー：{fmtInt(trend.totalO)} 回
+                  </div>
+                )}
               </div>
             </div>
             <AreaTrend
               data={trend.months.map((m) => ({
                 label: m.label,
-                value: m.a + m.b,
+                value: m.a + m.b + m.o,
                 title: `${m.ym.slice(0, 4)}年${parseInt(m.ym.slice(5), 10)}月`,
                 rows: [
                   { label: names.a, value: `${m.a}`, color: "var(--a)" },
-                  { label: names.b, value: `${m.b}`, color: "var(--b)" },
+                  ...(isSolo(chat) ? [] : [{ label: names.b, value: `${m.b}`, color: "var(--b)" }]),
+                  ...(group ? [{ label: "ほかのメンバー", value: `${m.o}`, color: "var(--muted)" }] : []),
                 ],
               }))}
               height={210}
@@ -125,36 +147,48 @@ export function WordsView({ chat }: BaseViewProps) {
         )}
       </Card>
 
+      {!isSolo(chat) && (
       <Card>
-        <CardHead title="ふたりの口ぐせ" sub="相手よりも自分のほうが、特によく使う言葉" icon="quote" />
-        <div className="grid grid-2" style={{ gap: 14 }}>
-          {([
-            ["a", sig.a],
-            ["b", sig.b],
-          ] as const).map(([who, list]) => (
-            <div key={who} className="sig-col">
-              <PersonChip name={names[who]} who={who} />
-              {list.length === 0 ? (
-                <p className="small muted" style={{ marginTop: 10 }}>
-                  まだ口ぐせと言えるほどの言葉がありません
-                </p>
-              ) : (
-                <ol className="sig-list">
-                  {list.map((s, i) => (
-                    <li key={s.word}>
-                      <span className="rank-index">{i + 1}</span>
-                      <strong>{s.word}</strong>
-                      <span className="small muted tnum">
-                        {s.mine}回<span className="faint">（相手 {s.theirs}回）</span>
-                      </span>
-                    </li>
-                  ))}
-                </ol>
-              )}
-            </div>
-          ))}
-        </div>
+        <CardHead
+          title={group ? `${names.a}と${names.b}の口ぐせ` : "ふたりの口ぐせ"}
+          sub={group ? "比べる2人のうち、相手よりも自分のほうが特によく使う言葉（全員の口ぐせはメンバー画面）" : "相手よりも自分のほうが、特によく使う言葉"}
+          icon="quote"
+        />
+        {!sig ? (
+          <p className="small muted" role="status">
+            言葉を集計しています…
+          </p>
+        ) : (
+          <div className="grid grid-2" style={{ gap: 14 }}>
+            {([
+              ["a", sig.a],
+              ["b", sig.b],
+            ] as const).map(([who, list]) => (
+              <div key={who} className="sig-col">
+                <PersonChip name={names[who]} who={who} />
+                {list.length === 0 ? (
+                  <p className="small muted" style={{ marginTop: 10 }}>
+                    まだ口ぐせと言えるほどの言葉がありません
+                  </p>
+                ) : (
+                  <ol className="sig-list">
+                    {list.map((s, i) => (
+                      <li key={s.word}>
+                        <span className="rank-index">{i + 1}</span>
+                        <strong>{s.word}</strong>
+                        <span className="small muted tnum">
+                          {s.mine}回<span className="faint">（相手 {s.theirs}回）</span>
+                        </span>
+                      </li>
+                    ))}
+                  </ol>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
       </Card>
+      )}
 
       <Card>
         <CardHead title="共有したリンク" sub={`${fmtInt(links.length)} 件のURL`} icon="link" />

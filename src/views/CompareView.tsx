@@ -1,15 +1,21 @@
+import { isSolo } from "../lib/group";
 import { useMemo, useRef, useState } from "react";
 import { Icon } from "../components/Icon";
 import { Card, CardHead, EmptyState, Segmented, SplitBar, TrendBadge } from "../components/ui";
 import { rangeSummary } from "../lib/analytics";
 import { fmtDateJP, fmtInt, fmtNum, fmtRange } from "../lib/format";
 import type { DayStat, ParsedChat } from "../lib/types";
+import type { SavedChatMeta } from "../lib/storage";
 import type { BaseViewProps } from "./types";
 
 interface CompareViewProps extends BaseViewProps {
   compareChat: ParsedChat | null;
   compareError: string | null;
+  compareLoading?: boolean;
   onLoadCompare: (file: File) => void;
+  /** この端末に保存したトーク（今開いているもの以外） */
+  savedChats?: SavedChatMeta[];
+  onLoadSaved?: (id: string) => void;
   onClearCompare: () => void;
 }
 
@@ -20,7 +26,10 @@ export function CompareView({
   stats,
   compareChat,
   compareError,
+  compareLoading = false,
   onLoadCompare,
+  savedChats = [],
+  onLoadSaved,
   onClearCompare,
 }: CompareViewProps) {
   const [mode, setMode] = useState<Mode>("period");
@@ -107,10 +116,31 @@ export function CompareView({
         />
         {mode === "file" && (
           <div className="row" style={{ alignItems: "center" }}>
-            <button type="button" className="btn" onClick={() => inputRef.current?.click()}>
+            <button type="button" className="btn" onClick={() => inputRef.current?.click()} disabled={compareLoading}>
               <Icon name="upload" size={15} />
               {compareChat ? "別のファイルに変更" : "比較するファイルを選ぶ"}
             </button>
+            {onLoadSaved && savedChats.length > 0 && (
+              <select
+                className="select compare-saved"
+                value=""
+                disabled={compareLoading}
+                aria-label="保存したトークから選ぶ"
+                onChange={(e) => {
+                  const id = e.target.value;
+                  if (id) onLoadSaved(id);
+                }}
+              >
+                <option value="">保存したトークから選ぶ…</option>
+                {savedChats.map((e) => (
+                  <option key={e.id} value={e.id}>
+                    {e.name}
+                    {e.count != null ? `（${fmtInt(e.count)}件）` : ""}
+                  </option>
+                ))}
+              </select>
+            )}
+            {compareLoading && <span className="small muted">読み込み中…</span>}
             {compareChat && (
               <>
                 <span className="pill accent">
@@ -125,7 +155,7 @@ export function CompareView({
             <input
               ref={inputRef}
               type="file"
-              accept=".txt,text/plain"
+              accept=".txt,.json,.csv,.zip,text/plain,application/json,text/csv,application/zip"
               className="visually-hidden"
               onChange={(e) => {
                 const file = e.target.files?.[0];
@@ -188,9 +218,11 @@ export function CompareView({
                     </span>
                   </div>
                 </div>
-                <div style={{ marginTop: 14 }}>
-                  <SplitBar a={side.a} b={side.b} aLabel={side.aName} bLabel={side.bName} />
-                </div>
+                {!(isSolo(chat) || (compareChat && isSolo(compareChat))) && (
+                  <div style={{ marginTop: 14 }}>
+                    <SplitBar a={side.a} b={side.b} aLabel={side.aName} bLabel={side.bName} />
+                  </div>
+                )}
               </Card>
             ))}
           </div>

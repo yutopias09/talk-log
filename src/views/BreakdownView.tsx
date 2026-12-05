@@ -1,16 +1,9 @@
 import { useMemo, useState } from "react";
 import { AreaTrend, Donut } from "../components/charts";
+import { isSolo } from "../lib/group";
 import { BarList, Card, CardHead, EmptyState, RankItem, Segmented, SplitBar } from "../components/ui";
-import {
-  emojiRanking,
-  emojiTrend,
-  RANGE_OPTIONS,
-  replyStats,
-  topicCounts,
-  typeCounts,
-  wordRanking,
-  type TypeKey,
-} from "../lib/analytics";
+import { emojiRanking, emojiTrend, RANGE_OPTIONS, replyStats, topicCounts, type TypeKey, typeCounts, wordRankingFor } from "../lib/analytics";
+import { useWordsReadyFor } from "../lib/wordIndex";
 import { fmtInt } from "../lib/format";
 import { conversationHabits } from "../lib/insights";
 import type { ViewProps } from "./types";
@@ -34,12 +27,16 @@ const TYPE_COLOR: Record<TypeKey, string> = {
 
 export function BreakdownView({ chat, stats, rangeKey }: ViewProps) {
   const { messagesInRange } = stats;
+  const solo = isSolo(chat);
   const rangeLabel = RANGE_OPTIONS.find((r) => r.key === rangeKey)?.label || "";
   const [wordWho, setWordWho] = useState<"all" | "a" | "b">("all");
+  // 期間が長くて件数が多いときは、裏の下ごしらえが済むまで「集計中」を出す（画面が固まらないように）
+  const wordsOk = useWordsReadyFor(chat.messages, messagesInRange);
   const words = useMemo(() => {
+    if (!wordsOk) return null;
     const who = wordWho === "a" ? chat.names.a : wordWho === "b" ? chat.names.b : null;
-    return wordRanking(who ? messagesInRange.filter((m) => m.sender === who) : messagesInRange, 12);
-  }, [messagesInRange, wordWho, chat.names]);
+    return wordRankingFor(messagesInRange, who, 12);
+  }, [wordsOk, messagesInRange, wordWho, chat.names]);
   const reply = useMemo(() => replyStats(messagesInRange, chat.names), [messagesInRange, chat.names]);
   const habits = useMemo(() => conversationHabits(messagesInRange, chat.names), [messagesInRange, chat.names]);
   const habitRows: { label: string; hint: string; list: { name: string; count: number }[]; unit: string }[] = [
@@ -57,7 +54,7 @@ export function BreakdownView({ chat, stats, rangeKey }: ViewProps) {
     .map((k) => ({ key: k, value: types.a[k] + types.b[k] }))
     .filter((t) => t.value > 0);
   const typeTotal = typeRows.reduce((s, t) => s + t.value, 0);
-  const wordMax = words[0]?.count || 1;
+  const wordMax = words?.[0]?.count || 1;
   const topicTotal = topics.reduce((s, t) => s + t.count, 0);
 
   // ふたりの相性（占い感覚の遊び要素）：やりとりのバランスと返信の速さから
@@ -115,7 +112,9 @@ export function BreakdownView({ chat, stats, rangeKey }: ViewProps) {
                 ["a", chat.names.a, types.a],
                 ["b", chat.names.b, types.b],
               ] as const
-            ).map(([who, name, t]) => {
+            )
+              .filter(([who]) => !solo || who === "a")
+              .map(([who, name, t]) => {
               const total = Object.values(t).reduce((s, v) => s + v, 0);
               return (
                 <div key={who}>
@@ -146,20 +145,26 @@ export function BreakdownView({ chat, stats, rangeKey }: ViewProps) {
             sub={`${rangeLabel}のテキストから集計`}
             icon="message"
             right={
-              <Segmented
-                options={[
-                  { key: "all", label: "全員" },
-                  { key: "a", label: chat.names.a },
-                  { key: "b", label: chat.names.b },
-                ]}
-                value={wordWho}
-                onChange={setWordWho}
-                ariaLabel="だれの言葉を数えるか"
-                small
-              />
+              solo ? undefined : (
+                <Segmented
+                  options={[
+                    { key: "all", label: "全員" },
+                    { key: "a", label: chat.names.a },
+                    { key: "b", label: chat.names.b },
+                  ]}
+                  value={wordWho}
+                  onChange={setWordWho}
+                  ariaLabel="だれの言葉を数えるか"
+                  small
+                />
+              )
             }
           />
-          {words.length === 0 ? (
+          {!words ? (
+            <p className="small muted" role="status">
+              言葉を集計しています…
+            </p>
+          ) : words.length === 0 ? (
             <EmptyState icon="message" title="集計できる言葉がありません" />
           ) : (
             <div>
@@ -238,6 +243,7 @@ export function BreakdownView({ chat, stats, rangeKey }: ViewProps) {
         </Card>
       </div>
 
+      {!solo && (
       <Card>
         <CardHead title="会話のくせ" sub={`${rangeLabel}・${habits.sessions}回の会話から`} icon="users" />
         <div className="habit-list">
@@ -279,6 +285,9 @@ export function BreakdownView({ chat, stats, rangeKey }: ViewProps) {
         </div>
       </Card>
 
+      )}
+
+      {!solo && (
       <Card>
         <CardHead title="相性レポート" sub="やりとりのバランスと返信の速さから" icon="heart" />
         <div className="compat">
@@ -310,6 +319,7 @@ export function BreakdownView({ chat, stats, rangeKey }: ViewProps) {
           ※ メッセージの量と返信スピードから計算した、占い感覚の遊び要素です。
         </p>
       </Card>
+      )}
     </div>
   );
 }

@@ -5,6 +5,7 @@ import { calendarDays, WEEKDAY_LABELS } from "../lib/analytics";
 import { fmtDateFull, fmtInt, fmtMonth } from "../lib/format";
 import type { Message } from "../lib/types";
 import type { BaseViewProps } from "./types";
+import { whoClass } from "../lib/group";
 
 export function CalendarView({ chat }: BaseViewProps) {
   const days = useMemo(() => calendarDays(chat.RAW), [chat.RAW]);
@@ -158,7 +159,7 @@ export function CalendarView({ chat }: BaseViewProps) {
                 {selectedMessages.map((m, i) => (
                   <div className="msg-row" key={i}>
                     <span className="msg-date">{m.time}</span>
-                    <span className={`msg-sender ${m.sender === chat.names.a ? "a" : "b"}`}>{m.sender}</span>
+                    <span className={`msg-sender ${whoClass(m.sender, chat.names)}`}>{m.sender}</span>
                     <span className={`msg-text ${m.type !== "text" ? "msg-type" : ""}`}>{m.content}</span>
                   </div>
                 ))}

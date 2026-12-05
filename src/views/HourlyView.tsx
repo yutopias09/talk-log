@@ -1,3 +1,4 @@
+import { isSolo } from "../lib/group";
 import { useMemo } from "react";
 import { BarSeries, Heatmap } from "../components/charts";
 import { Card, CardHead, Kpi, StatRow } from "../components/ui";
@@ -106,7 +107,9 @@ export function HourlyView({ chat, stats }: ViewProps) {
                 ["a", chat.names.a, life.a],
                 ["b", chat.names.b, life.b],
               ] as const
-            ).map(([who, name, info]) => (
+            )
+              .filter(([who]) => !isSolo(chat) || who === "a")
+              .map(([who, name, info]) => (
               <div
                 key={who}
                 style={{

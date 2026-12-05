@@ -18,13 +18,16 @@ import {
   onThisDay,
   yearsOf,
   yearSummary,
+  yearWords,
   type Anniversary,
 } from "../lib/insights";
 import { weekdayOf } from "../lib/parse";
 import { buildStorySlides, type StorySlide } from "../lib/story";
 import type { Message } from "../lib/types";
 import { useStoredState } from "../lib/useStats";
+import { useWordsReady } from "../lib/wordIndex";
 import type { BaseViewProps } from "./types";
+import { whoClass, isSolo, groupWord } from "../lib/group";
 
 function fullDate(date: string): string {
   return `${date.slice(0, 4)}年${fmtDateJP(date)}（${WEEKDAY_LABELS[weekdayOf(date)]}）`;
@@ -34,7 +37,7 @@ function MiniChat({ messages, names, limit = 8 }: { messages: Message[]; names: 
   return (
     <div className="mini-thread">
       {messages.slice(0, limit).map((m, i) => (
-        <div key={i} className={`mini-thread-msg ${m.sender === names.a ? "a" : "b"}`}>
+        <div key={i} className={`mini-thread-msg ${whoClass(m.sender, names)}`}>
           <span className="mini-thread-meta">
             {m.sender}・{m.time}
           </span>
@@ -46,10 +49,34 @@ function MiniChat({ messages, names, limit = 8 }: { messages: Message[]; names: 
   );
 }
 
+/** 保存した記念日の形を確かめる（壊れたものは捨てる） */
+function normalizeAnnis(v: unknown): Anniversary[] | undefined {
+  if (!Array.isArray(v)) return undefined;
+  const out: Anniversary[] = [];
+  for (const a of v) {
+    if (!a || typeof a !== "object") continue;
+    const o = a as Record<string, unknown>;
+    const date = typeof o.date === "string" ? o.date : "";
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
+    if (!m || typeof o.name !== "string" || !o.name.trim()) continue;
+    const t = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
+    if (t.getUTCMonth() !== +m[2] - 1 || t.getUTCDate() !== +m[3]) continue;
+    out.push({ id: typeof o.id === "string" ? o.id : `${out.length}-${date}`, name: o.name.slice(0, 60), date, yearly: o.yearly !== false });
+  }
+  return out;
+}
+
+/** 保存した「はじめての記録」の言葉の形を確かめる */
+function normalizeWords(v: unknown): string[] | undefined {
+  if (!Array.isArray(v)) return undefined;
+  return v.filter((w): w is string => typeof w === "string" && !!w.trim()).map((w) => w.slice(0, 30)).slice(0, 50);
+}
+
 export function MemoriesView({ chat }: BaseViewProps) {
   const { names } = chat;
   const today = localToday();
-  const chatKey = `${chat.chatTitle || ""}:${names.a}:${names.b}`;
+  // グループで「比べる2人」を変えても記念日などが消えないよう、多い順の上位2人で決める
+  const chatKey = `${chat.chatTitle || ""}:${chat.members?.[0]?.name ?? names.a}:${chat.members?.[1]?.name ?? names.b}`;
 
   /* ○年前の今日 */
   const yearsAgo = useMemo(() => onThisDay(chat, today), [chat, today]);
@@ -59,7 +86,7 @@ export function MemoriesView({ chat }: BaseViewProps) {
   const mem = memories[Math.min(memIdx, memories.length - 1)];
 
   /* 記念日 */
-  const [annis, setAnnis] = useStoredState<Anniversary[]>(`talklog-anniversaries:${chatKey}`, []);
+  const [annis, setAnnis] = useStoredState<Anniversary[]>(`talklog-anniversaries:${chatKey}`, [], normalizeAnnis);
   const firstDate = chat.RAW[0]?.date || today;
   const allAnnis = useMemo(
     () =>
@@ -82,7 +109,7 @@ export function MemoriesView({ chat }: BaseViewProps) {
   const todayAnni = allAnnis.find((a) => a.yearly && a.daysUntil === 0 && a.nth > 0);
 
   /* はじめての記録 */
-  const [extraWords, setExtraWords] = useStoredState<string[]>(`talklog-first-words:${chatKey}`, []);
+  const [extraWords, setExtraWords] = useStoredState<string[]>(`talklog-first-words:${chatKey}`, [], normalizeWords);
   const [wordDraft, setWordDraft] = useState("");
   const words = useMemo(() => [...DEFAULT_FIRST_WORDS, ...(extraWords || [])], [extraWords]);
   const firsts = useMemo(() => firstMoments(chat.messages, words), [chat.messages, words]);
@@ -94,13 +121,15 @@ export function MemoriesView({ chat }: BaseViewProps) {
   const years = useMemo(() => yearsOf(chat), [chat]);
   const [year, setYear] = useState(() => years[years.length - 1] || "");
   const summary = useMemo(() => (year ? yearSummary(chat, year) : null), [chat, year]);
+  const wordsReady = useWordsReady(chat.messages);
+  const summaryWords = useMemo(() => (wordsReady && year ? yearWords(chat, year) : []), [wordsReady, chat, year]);
   const [story, setStory] = useState<StorySlide[] | null>(null);
   const openYearStory = () => {
     const sub = chatForYear(chat, year);
     const segs = streakSegments(sub.RAW);
     const longest = segs.reduce((best, s) => (s.length > best.length ? s : best), segs[0] || { start: "", end: "", length: 0 });
     playTick(659.25, 0.05);
-    setStory(buildStorySlides(sub, { longest, current: null }));
+    setStory(buildStorySlides(sub, { longest, current: null }, "year"));
   };
 
   return (
@@ -122,7 +151,7 @@ export function MemoriesView({ chat }: BaseViewProps) {
       <Card>
         <CardHead
           title={yearsAgo.length ? "○年前の今日" : "○ヶ月前の今日"}
-          sub={`${parseInt(today.slice(5, 7), 10)}月${parseInt(today.slice(8), 10)}日に、ふたりが話していたこと`}
+          sub={`${parseInt(today.slice(5, 7), 10)}月${parseInt(today.slice(8), 10)}日に、${groupWord(chat)}が話していたこと`}
           icon="gift"
           right={
             memories.length > 1 ? (
@@ -210,7 +239,7 @@ export function MemoriesView({ chat }: BaseViewProps) {
               addAnni();
             }}
           >
-            <input className="input" type="text" placeholder="名前（例：付き合った日）" value={newName} onChange={(e) => setNewName(e.target.value)} aria-label="記念日の名前" />
+            <input className="input" type="text" placeholder="名前（例：付き合った日）" maxLength={60} value={newName} onChange={(e) => setNewName(e.target.value)} aria-label="記念日の名前" />
             <input className="input" type="date" value={newDate} onChange={(e) => setNewDate(e.target.value)} aria-label="記念日の日付" />
             <label className="small muted anni-yearly">
               <input type="checkbox" checked={newYearly} onChange={(e) => setNewYearly(e.target.checked)} />
@@ -265,7 +294,7 @@ export function MemoriesView({ chat }: BaseViewProps) {
       </div>
 
       <Card>
-        <CardHead title="はじめての記録" sub="ふたりの「はじめて」を、日付つきで" icon="sparkles" />
+        <CardHead title="はじめての記録" sub={`${groupWord(chat)}の「はじめて」を、日付つきで`} icon="sparkles" />
         <div className="first-grid">
           {firsts.map((f) => (
             <div key={f.key} className="first-card">
@@ -316,6 +345,7 @@ export function MemoriesView({ chat }: BaseViewProps) {
             type="text"
             placeholder="ほかの言葉の「はじめて」を探す"
             value={wordDraft}
+            maxLength={30}
             onChange={(e) => setWordDraft(e.target.value)}
             aria-label="はじめてを探す言葉"
           />
@@ -328,7 +358,7 @@ export function MemoriesView({ chat }: BaseViewProps) {
       <Card>
         <CardHead
           title="年ごとのまとめ"
-          sub={year ? `${year}年のふたり` : ""}
+          sub={year ? `${year}年の${groupWord(chat)}` : ""}
           icon="book"
           right={
             years.length > 1 ? (
@@ -366,12 +396,14 @@ export function MemoriesView({ chat }: BaseViewProps) {
                 <strong>{summary.calls ? `${fmtInt(summary.calls)}回・${fmtSeconds(summary.callSec)}` : "—"}</strong>
               </div>
             </div>
-            <div style={{ marginTop: 14 }}>
-              <SplitBar a={summary.a} b={summary.b} aLabel={names.a} bLabel={names.b} />
-            </div>
-            {(summary.words.length > 0 || summary.emojis.length > 0) && (
+            {!isSolo(chat) && (
+              <div style={{ marginTop: 14 }}>
+                <SplitBar a={summary.a} b={summary.b} aLabel={names.a} bLabel={names.b} />
+              </div>
+            )}
+            {(summaryWords.length > 0 || summary.emojis.length > 0) && (
               <div className="year-tags">
-                {summary.words.map((w) => (
+                {summaryWords.map((w) => (
                   <span key={w.word} className="chip">
                     {w.word} <span className="faint">{w.count}</span>
                   </span>
