@@ -1,21 +1,49 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import type { PointerEvent as ReactPointerEvent, ReactNode, RefObject } from "react";
 import { vibrate } from "../lib/feedback";
+import { fmtPlain } from "../lib/format";
 
-export function useElementWidth<T extends HTMLElement>(): [RefObject<T>, number] {
+/** グラフごとの、前に測った幅（同じグラフを開き直したとき、最初から正しい幅で描くため） */
+const widthCache = new Map<string, number>();
+/** 最後に測ったグラフの幅（スマホでは、どのカードのグラフもほぼ同じ幅） */
+let lastWidth = 0;
+// スマホの幅かどうか。描くたびに window.innerWidth を読むと、その場で画面全体の配置計算が走ることがあるので、
+// 最初と、画面の大きさが変わったときだけ調べて覚えておく
+let narrow = typeof window !== "undefined" && window.innerWidth < 961;
+if (typeof window !== "undefined") {
+  window.addEventListener(
+    "resize",
+    () => {
+      narrow = window.innerWidth < 961;
+    },
+    { passive: true },
+  );
+}
+const isNarrow = () => narrow;
+
+/**
+ * 要素の幅を返す。key（グラフの説明文）があれば前に測った幅を覚えておき、
+ * 最初から正しい幅で描く（その場で幅を測ると、画面の配置計算が先に走って重くなるため）。
+ * 幅が変わったときは ResizeObserver で測り直す
+ */
+export function useElementWidth<T extends HTMLElement>(key?: string): [RefObject<T>, number] {
   const ref = useRef<T>(null);
-  const [width, setWidth] = useState(0);
+  const [width, setWidth] = useState(() => (key && widthCache.get(key)) || (isNarrow() ? lastWidth : 0));
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
-    const ro = new ResizeObserver((entries) => {
-      const w = entries[0]?.contentRect.width ?? 0;
+    const remember = (w: number) => {
+      if (w <= 0) return;
+      lastWidth = w;
+      if (key) widthCache.set(key, w);
       setWidth(w);
-    });
+    };
+    const ro = new ResizeObserver((entries) => remember((entries[0]?.target as HTMLElement).clientWidth));
     ro.observe(el);
-    setWidth(el.clientWidth);
+    // 覚えている幅も予想もないときだけ、その場で測る
+    if (!(key && widthCache.has(key)) && !(isNarrow() && lastWidth)) remember(el.clientWidth);
     return () => ro.disconnect();
-  }, []);
+  }, [key]);
   return [ref, width];
 }
 
@@ -48,10 +76,12 @@ function useScrub(count: number, indexAt: (px: number) => number) {
   const downRef = useRef(false);
   const timerRef = useRef<number | undefined>(undefined);
   const lastRef = useRef<number | null>(null);
+  // グラフの位置は、なぞり始めに1回だけ測る（動かすたびに測ると、そのたびに画面の配置計算が走って重くなる）
+  const rectRef = useRef<DOMRect | null>(null);
 
   const update = (e: ReactPointerEvent<SVGSVGElement>) => {
     if (count === 0) return;
-    const rect = e.currentTarget.getBoundingClientRect();
+    const rect = rectRef.current ?? (rectRef.current = e.currentTarget.getBoundingClientRect());
     const idx = Math.min(count - 1, Math.max(0, indexAt((e.clientX - rect.left) / rect.width)));
     if (idx !== lastRef.current) {
       if (lastRef.current !== null && e.pointerType !== "mouse") vibrate(4);
@@ -72,6 +102,7 @@ function useScrub(count: number, indexAt: (px: number) => number) {
     style: { touchAction: "pan-y" as const, cursor: "crosshair" },
     onPointerDown: (e: ReactPointerEvent<SVGSVGElement>) => {
       downRef.current = true;
+      rectRef.current = e.currentTarget.getBoundingClientRect();
       window.clearTimeout(timerRef.current);
       try {
         e.currentTarget.setPointerCapture(e.pointerId);
@@ -92,7 +123,10 @@ function useScrub(count: number, indexAt: (px: number) => number) {
       clearLater(2600);
     },
     onPointerLeave: (e: ReactPointerEvent<SVGSVGElement>) => {
-      if (e.pointerType === "mouse") clearLater(0);
+      if (e.pointerType === "mouse") {
+        rectRef.current = null;
+        clearLater(0);
+      }
     },
   };
   return { hover, handlers };
@@ -120,14 +154,28 @@ function ScrubReadout({
   // ふだんはグラフの上に出し、上が画面の外にはみ出すときはグラフの中に出す
   const boxRef = useRef<HTMLDivElement>(null);
   const [inside, setInside] = useState(false);
+  // 指を動かすたびではなく、吹き出しが出たときと画面をスクロールしたときだけ測る
   useLayoutEffect(() => {
-    const el = boxRef.current;
-    const wrap = el?.parentElement;
-    if (!el || !wrap) return;
-    const need = el.offsetHeight + 12;
-    const next = wrap.getBoundingClientRect().top < need;
-    setInside((v) => (v === next ? v : next));
-  });
+    const check = () => {
+      const el = boxRef.current;
+      const wrap = el?.parentElement;
+      if (!el || !wrap) return;
+      const need = el.offsetHeight + 12;
+      const next = wrap.getBoundingClientRect().top < need;
+      setInside((v) => (v === next ? v : next));
+    };
+    check();
+    let raf = 0;
+    const onScroll = () => {
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(check);
+    };
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener("scroll", onScroll);
+    };
+  }, []);
   return (
     <div
       ref={boxRef}
@@ -174,77 +222,84 @@ interface AreaTrendProps {
   emptyText?: string;
   /** 吹き出しの数字の単位 */
   unit?: string;
+  /** もう1本の線（2人を比べるときなど。data と同じ長さ） */
+  compare?: { values: number[]; color: string };
+  /** 縦軸の範囲を固定する（割合のグラフなど） */
+  domain?: [number, number];
+  /** 吹き出しに「平均の○倍」を出すか */
+  avgNote?: boolean;
 }
+
+const AREA_PAD = { top: 16, right: 12, bottom: 26, left: 44 };
 
 export function AreaTrend({
   data,
   color = "var(--a)",
   height = 220,
   avg,
-  formatValue = (v) => v.toLocaleString("ja-JP"),
+  formatValue = fmtPlain,
   ariaLabel,
   emptyText = "表示できるデータがありません",
   unit = "件",
+  compare,
+  domain,
+  avgNote = true,
 }: AreaTrendProps) {
-  const [ref, width] = useElementWidth<HTMLDivElement>();
+  const [ref, width] = useElementWidth<HTMLDivElement>(ariaLabel);
   const uid = useId().replace(/:/g, "");
 
-  const pad = { top: 16, right: 12, bottom: 26, left: 44 };
+  const pad = AREA_PAD;
   const w = Math.max(width, 280);
   const innerW = Math.max(10, w - pad.left - pad.right);
   const innerH = Math.max(10, height - pad.top - pad.bottom);
 
-  const { max, min, points, ticks } = useMemo(() => {
+  const compareValues = compare?.values;
+  const { max, min, points, points2, ticks } = useMemo(() => {
     const values = data.map((d) => d.value);
-    const rawMax = Math.max(...values, 1);
-    const rawMin = Math.min(...values, 0);
+    const all = compareValues ? values.concat(compareValues) : values;
+    const rawMax = Math.max(...all, 1);
+    const rawMin = Math.min(...all, 0);
     const span = Math.max(1, rawMax - rawMin);
-    const top = Math.ceil(rawMax + span * 0.12);
-    const bottom = Math.max(0, Math.floor(rawMin - span * 0.12));
+    const top = domain ? domain[1] : Math.ceil(rawMax + span * 0.12);
+    const bottom = domain ? domain[0] : Math.max(0, Math.floor(rawMin - span * 0.12));
     const y = (v: number) => pad.top + innerH - ((v - bottom) / Math.max(1, top - bottom)) * innerH;
     const x = (i: number) => pad.left + (data.length <= 1 ? innerW / 2 : (i / (data.length - 1)) * innerW);
     const pts = data.map((d, i) => [x(i), y(d.value)] as [number, number]);
+    const pts2 = compareValues ? compareValues.map((v, i) => [x(i), y(v)] as [number, number]) : null;
     const tickVals = [bottom, Math.round((bottom + top) / 2), top];
     return {
       max: top,
       min: bottom,
       points: pts,
+      points2: pts2,
       ticks: tickVals.map((v) => ({ v, y: y(v) })),
     };
-  }, [data, innerW, innerH, pad.top, pad.left]);
+  }, [data, compareValues, domain, innerW, innerH, pad.top, pad.left]);
 
   const { hover, handlers } = useScrub(data.length, (ratio) => {
     const t = (ratio * w - pad.left) / innerW;
     return Math.round(t * (data.length - 1));
   });
 
-  if (data.length === 0) {
-    return <div className="chart-empty">{emptyText}</div>;
-  }
-
-  const line = smoothPath(points);
-  const area = `${line} L${points[points.length - 1][0]},${pad.top + innerH} L${points[0][0]},${pad.top + innerH} Z`;
+  // 線・面・目盛り・ラベルは、なぞっている間は変わらないので1回だけ作る（指を動かすたびに作り直さない）
   const avgY =
-    avg !== undefined && max > min
-      ? pad.top + innerH - ((avg - min) / Math.max(1, max - min)) * innerH
-      : null;
-  const active = hover !== null ? data[hover] : null;
-  const activePt = hover !== null ? points[hover] : null;
-
-  return (
-    <div className="chart-wrap" ref={ref}>
-      <svg
-        className="chart-svg"
-        viewBox={`0 0 ${w} ${height}`}
-        role="img"
-        aria-label={
-          ariaLabel ||
+    avg !== undefined && max > min ? pad.top + innerH - ((avg - min) / Math.max(1, max - min)) * innerH : null;
+  const label = useMemo(
+    () =>
+      data.length === 0
+        ? ""
+        : ariaLabel ||
           `${data[0].label}から${data[data.length - 1].label}までの推移。最大${formatValue(
             Math.max(...data.map((d) => d.value)),
-          )}`
-        }
-        {...handlers}
-      >
+          )}`,
+    [data, ariaLabel, formatValue],
+  );
+  const staticLayer = useMemo(() => {
+    if (data.length === 0) return null;
+    const line = smoothPath(points);
+    const area = `${line} L${points[points.length - 1][0]},${pad.top + innerH} L${points[0][0]},${pad.top + innerH} Z`;
+    return (
+      <>
         <defs>
           <linearGradient id={`fill-${uid}`} x1="0" y1="0" x2="0" y2="1">
             <stop offset="0%" stopColor={color} stopOpacity="0.28" />
@@ -281,6 +336,9 @@ export function AreaTrend({
         )}
 
         <path d={area} fill={`url(#fill-${uid})`} />
+        {points2 && compare && (
+          <path d={smoothPath(points2)} fill="none" stroke={compare.color} strokeWidth="2.4" strokeLinecap="round" />
+        )}
         <path d={line} fill="none" stroke={color} strokeWidth="2.4" strokeLinecap="round" />
 
         {data.length > 1 &&
@@ -298,23 +356,48 @@ export function AreaTrend({
                 {data[i].label}
               </text>
             ))}
+      </>
+    );
+  }, [data, points, points2, compare, ticks, avgY, uid, color, w, height, innerH, pad, formatValue]);
 
-        {activePt && (
-          <>
-            <line
-              x1={activePt[0]}
-              x2={activePt[0]}
-              y1={pad.top}
-              y2={pad.top + innerH}
-              stroke={color}
-              strokeOpacity="0.55"
-              strokeWidth="1.5"
-            />
-            <circle cx={activePt[0]} cy={activePt[1]} r="11" fill={color} opacity="0.18" />
-            <circle cx={activePt[0]} cy={activePt[1]} r="6" fill={color} stroke="var(--surface)" strokeWidth="2.5" />
-          </>
-        )}
+  if (data.length === 0) {
+    return <div className="chart-empty">{emptyText}</div>;
+  }
+
+  const active = hover !== null ? data[hover] : null;
+  const activePt = hover !== null ? points[hover] : null;
+  // グラフの座標 → 画面の大きさ（グラフは幅いっぱいに広げて表示しているので、その倍率）
+  const scale = width > 0 ? width / w : 1;
+
+  return (
+    <div className="chart-wrap" ref={ref}>
+      <svg className="chart-svg" viewBox={`0 0 ${w} ${height}`} role="img" aria-label={label} {...handlers}>
+        {staticLayer}
       </svg>
+
+      {/* なぞっている位置の縦線と点は、グラフの上に重ねた別の部品を「位置だけ」動かして表す。
+          グラフ本体（たくさんの点を結んだ線）を指を動かすたびに描き直さないので軽い */}
+      {activePt && (
+        <div
+          className="chart-cursor"
+          aria-hidden="true"
+          style={
+            {
+              "--cursor": color,
+              transform: `translate3d(${activePt[0] * scale}px, 0, 0)`,
+            } as CSSProperties
+          }
+        >
+          <span className="chart-cursor-line" style={{ top: pad.top * scale, height: innerH * scale }} />
+          {points2 && compare && hover !== null && points2[hover] && (
+            <span
+              className="chart-cursor-dot"
+              style={{ transform: `translate3d(0, ${points2[hover][1] * scale}px, 0)`, background: compare.color }}
+            />
+          )}
+          <span className="chart-cursor-dot" style={{ transform: `translate3d(0, ${activePt[1] * scale}px, 0)` }} />
+        </div>
+      )}
 
       {active && activePt && hover !== null && (
         <ScrubReadout
@@ -326,7 +409,7 @@ export function AreaTrend({
           note={
             <>
               {active.detail && <span>{active.detail}</span>}
-              {avg !== undefined && avg > 0 && (
+              {avgNote && avg !== undefined && avg > 0 && (
                 <span>
                   平均の{(active.value / avg).toFixed(1)}倍
                 </span>
@@ -357,13 +440,13 @@ export function BarSeries({
   labels,
   height = 200,
   colorFor,
-  formatValue = (v) => v.toLocaleString("ja-JP"),
+  formatValue = fmtPlain,
   ariaLabel,
   highlight,
   unit = "件",
   titles,
 }: BarsProps) {
-  const [ref, width] = useElementWidth<HTMLDivElement>();
+  const [ref, width] = useElementWidth<HTMLDivElement>(ariaLabel);
   const w = Math.max(width, 280);
   const pad = { top: 14, right: 6, bottom: 24, left: 6 };
   const innerW = Math.max(10, w - pad.left - pad.right);
@@ -566,7 +649,7 @@ export function Donut({ segments, size = 148, thickness = 18, centerLabel, cente
               transform={`rotate(-90 ${size / 2} ${size / 2})`}
               opacity={s.value === 0 ? 0 : 1}
             >
-              <title>{`${s.label} ${s.value.toLocaleString("ja-JP")}`}</title>
+              <title>{`${s.label} ${fmtPlain(s.value)}`}</title>
             </circle>
           );
           offset += dash;
@@ -575,7 +658,7 @@ export function Donut({ segments, size = 148, thickness = 18, centerLabel, cente
       </svg>
       <div className="donut-center">
         <div>
-          <strong>{centerValue ?? total.toLocaleString("ja-JP")}</strong>
+          <strong>{centerValue ?? fmtPlain(total)}</strong>
           <span>{centerLabel ?? "合計"}</span>
         </div>
       </div>

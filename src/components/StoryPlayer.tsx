@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type PointerEvent as ReactPointerEvent } from "react";
 import { createPortal } from "react-dom";
-import { fmtDateJP } from "../lib/format";
+import { fmtDateJP, fmtPlain } from "../lib/format";
+import { onFontsReady } from "../lib/fonts";
 import { playTick } from "../lib/feedback";
 import type { StorySlide } from "../lib/story";
 import { Icon } from "./Icon";
@@ -28,7 +29,7 @@ function FitBig({ base, allowWrap, sample, children }: { base: number; allowWrap
       setFit((f) => (f.size === next.size && f.wrap === next.wrap ? f : next));
     };
     run();
-    document.fonts?.ready.then(run).catch(() => {});
+    onFontsReady(run);
     window.addEventListener("resize", run);
     return () => {
       dead = true;
@@ -63,7 +64,7 @@ function CountUp({ to }: { to: number }) {
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
   }, [to]);
-  return <>{v.toLocaleString("ja-JP")}</>;
+  return <>{fmtPlain(v)}</>;
 }
 
 const BUBBLES: [number, number, number][] = [
@@ -144,7 +145,7 @@ export function StoryPlayer({ slides, onClose }: { slides: StorySlide[]; onClose
   const bigInner = (live: boolean) =>
     slide.count !== undefined ? (
       <>
-        {live ? <CountUp to={slide.count} /> : slide.count.toLocaleString("ja-JP")}
+        {live ? <CountUp to={slide.count} /> : fmtPlain(slide.count)}
         <span className="story-suffix">{slide.suffix}</span>
       </>
     ) : (
@@ -243,7 +244,7 @@ export function StoryPlayer({ slides, onClose }: { slides: StorySlide[]; onClose
                 <div className="story-bar-track">
                   <div className="story-bar-fill" style={{ width: `${r.pct}%`, animationDelay: `${0.5 + i * 0.2}s` }} />
                 </div>
-                <div className="story-bar-foot">{r.count.toLocaleString("ja-JP")}件</div>
+                <div className="story-bar-foot">{fmtPlain(r.count)}件</div>
               </div>
             ))}
             <div className="story-sub story-up" style={delay(0.9)}>
@@ -262,7 +263,7 @@ export function StoryPlayer({ slides, onClose }: { slides: StorySlide[]; onClose
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <div className="story-rank-head" style={{ fontSize: i === 0 ? 22 : 17 }}>
                       <span className="story-ellipsis">{it.label}</span>
-                      <span className="story-rank-count">{it.value.toLocaleString("ja-JP")}回</span>
+                      <span className="story-rank-count">{fmtPlain(it.value)}{slide.unit || "回"}</span>
                     </div>
                     <div className="story-bar-track thin">
                       <div className="story-bar-fill" style={{ width: `${(it.value / max) * 100}%`, animationDelay: `${0.5 + i * 0.18}s` }} />

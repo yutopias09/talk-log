@@ -38,7 +38,12 @@ export type IconName =
   | "gift"
   | "book"
   | "quote"
-  | "trash";
+  | "trash"
+  | "trend"
+  | "settings"
+  | "crown"
+  | "smile"
+  | "hash";
 
 const paths: Record<IconName, ReactElement> = {
   overview: (
@@ -215,6 +220,32 @@ const paths: Record<IconName, ReactElement> = {
     <>
       <path d="M4 7h16M9.5 7V4.5h5V7" />
       <path d="M6 7l1 13h10l1-13M10 11v6M14 11v6" />
+    </>
+  ),
+  trend: (
+    <>
+      <path d="M3 17l5.5-5.5 4 4L21 7" />
+      <path d="M15 7h6v6" />
+    </>
+  ),
+  settings: (
+    <>
+      <circle cx="12" cy="12" r="3.2" />
+      <path d="M10.86 4.79 L11.12 2.64 L12.88 2.64 L13.14 4.79 L16.29 6.09 L17.99 4.76 L19.24 6.01 L17.91 7.71 L19.21 10.86 L21.36 11.12 L21.36 12.88 L19.21 13.14 L17.91 16.29 L19.24 17.99 L17.99 19.24 L16.29 17.91 L13.14 19.21 L12.88 21.36 L11.12 21.36 L10.86 19.21 L7.71 17.91 L6.01 19.24 L4.76 17.99 L6.09 16.29 L4.79 13.14 L2.64 12.88 L2.64 11.12 L4.79 10.86 L6.09 7.71 L4.76 6.01 L6.01 4.76 L7.71 6.09 Z" />
+    </>
+  ),
+  crown: (
+    <>
+      <path d="M3.5 8l4.2 3.6L12 5l4.3 6.6L20.5 8l-1.7 10H5.2Z" />
+      <path d="M5.5 21h13" />
+    </>
+  ),
+  hash: <path d="M5 9h14M5 15h14M10 4L8 20M16 4l-2 16" />,
+  smile: (
+    <>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M8.2 14.2a4.6 4.6 0 0 0 7.6 0" />
+      <path d="M9 9.5h.01M15 9.5h.01" strokeWidth="2.6" />
     </>
   ),
 };

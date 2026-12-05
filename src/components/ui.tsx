@@ -1,8 +1,23 @@
-import type { CSSProperties, ReactNode } from "react";
+import { useEffect, useRef, type CSSProperties, type ReactNode } from "react";
 import { RANGE_OPTIONS } from "../lib/analytics";
 import type { RangeKey } from "../lib/types";
 import { Icon, type IconName } from "./Icon";
 import { useGlassSlider } from "./GlassSlider";
+import { fmtPlain } from "../lib/format";
+
+/** Esc キーで閉じる（パソコンのキーボード用。メニュー・設定・会話の選択など） */
+export function useEscape(onClose: () => void, active = true): void {
+  const ref = useRef(onClose);
+  ref.current = onClose;
+  useEffect(() => {
+    if (!active) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") ref.current();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [active]);
+}
 
 export function Card({
   children,
@@ -77,19 +92,21 @@ export function Kpi({
   );
 }
 
-export function Segmented<T extends string>({
-  options,
-  value,
-  onChange,
-  ariaLabel,
-  small,
-}: {
+interface SegmentedProps<T extends string> {
   options: { key: T; label: string }[];
   value: T;
   onChange: (v: T) => void;
   ariaLabel: string;
   small?: boolean;
-}) {
+}
+
+export function Segmented<T extends string>(props: SegmentedProps<T>) {
+  // 選択肢が変わったら（別のトークを開いたときなど）作り直して、ボタンの位置を測り直す
+  const sig = props.options.map((o) => o.key).join("\u0000");
+  return <SegmentedBar key={sig} {...props} />;
+}
+
+function SegmentedBar<T extends string>({ options, value, onChange, ariaLabel, small }: SegmentedProps<T>) {
   const glass = useGlassSlider<T>({ value, onSelect: onChange });
   return (
     <div
@@ -140,7 +157,7 @@ export function TrendBadge({ value, suffix = "" }: { value: number; suffix?: str
   return (
     <span className={`trend ${dir}`}>
       <Icon name={dir === "up" ? "arrow-up" : dir === "down" ? "arrow-down" : "minus"} size={11} strokeWidth={2.6} />
-      {Math.abs(Math.round(value)).toLocaleString("ja-JP")}
+      {fmtPlain(Math.abs(Math.round(value)))}
       {suffix}
     </span>
   );
@@ -148,7 +165,7 @@ export function TrendBadge({ value, suffix = "" }: { value: number; suffix?: str
 
 export function BarList({
   items,
-  formatValue = (v) => v.toLocaleString("ja-JP"),
+  formatValue = fmtPlain,
   color,
 }: {
   items: { label: ReactNode; value: number; hint?: ReactNode }[];
@@ -264,7 +281,7 @@ export function RankItem({
         </div>
       </div>
       <span className="rank-count">
-        {count.toLocaleString("ja-JP")}
+        {fmtPlain(count)}
         {suffix}
       </span>
     </div>
