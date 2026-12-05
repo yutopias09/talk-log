@@ -32,6 +32,14 @@
   --accent: #5b4be0;
   --accent-soft: rgba(91, 75, 224, 0.12);
 
+  /* グループのメンバーの色（上位5人＋その他） */
+  --m1: #2f6feb;
+  --m2: #e0457b;
+  --m3: #0f9d75;
+  --m4: #d97706;
+  --m5: #7c4dde;
+  --m-other: #a3acbd;
+
   --shadow-sm: 0 1px 0.125rem rgba(17, 24, 39, 0.05), 0 1px 0.1875rem rgba(17, 24, 39, 0.04);
   --shadow-md: 0 1.125rem 2.5rem -24px rgba(17, 24, 39, 0.28);
   --shadow-lg: 0 1.875rem 4.375rem -30px rgba(17, 24, 39, 0.35);
@@ -72,11 +80,101 @@
   --accent: #9b8cff;
   --accent-soft: rgba(155, 140, 255, 0.16);
 
+  --m1: #5b9dff;
+  --m2: #ff7aa8;
+  --m3: #3ed5a0;
+  --m4: #ffb547;
+  --m5: #b08cff;
+  --m-other: #5d6679;
+
   --shadow-sm: 0 1px 0.125rem rgba(0, 0, 0, 0.4);
   --shadow-md: 0 1.5rem 3.125rem -30px rgba(0, 0, 0, 0.8);
   --shadow-lg: 0 2.5rem 5.625rem -40px rgba(0, 0, 0, 0.9);
 
   color-scheme: dark;
+}
+
+
+/* テーマ色（表示の設定で切り替え） */
+[data-accent="sakura"] {
+  --a: #e0457b;
+  --a-text: #c02c63;
+  --a-soft: rgba(224, 69, 123, 0.12);
+  --b: #0e9f8a;
+  --b-text: #0b7d6d;
+  --b-soft: rgba(14, 159, 138, 0.12);
+  --accent: #d6336c;
+  --accent-soft: rgba(214, 51, 108, 0.12);
+}
+[data-theme="dark"][data-accent="sakura"] {
+  --a: #ff7aa8;
+  --a-text: #ff9cbf;
+  --a-soft: rgba(255, 122, 168, 0.16);
+  --b: #3ed5bf;
+  --b-text: #6fe3d1;
+  --b-soft: rgba(62, 213, 191, 0.16);
+  --accent: #ff8fb8;
+  --accent-soft: rgba(255, 143, 184, 0.16);
+}
+[data-accent="mint"] {
+  --a: #0f9d75;
+  --a-text: #0b7a5b;
+  --a-soft: rgba(15, 157, 117, 0.12);
+  --b: #7c4dde;
+  --b-text: #6237c4;
+  --b-soft: rgba(124, 77, 222, 0.12);
+  --accent: #0f9d75;
+  --accent-soft: rgba(15, 157, 117, 0.12);
+}
+[data-theme="dark"][data-accent="mint"] {
+  --a: #3ed5a0;
+  --a-text: #74e3bd;
+  --a-soft: rgba(62, 213, 160, 0.16);
+  --b: #b08cff;
+  --b-text: #c6aeff;
+  --b-soft: rgba(176, 140, 255, 0.16);
+  --accent: #4fe0ad;
+  --accent-soft: rgba(79, 224, 173, 0.16);
+}
+[data-accent="sunset"] {
+  --a: #e8590c;
+  --a-text: #c2470a;
+  --a-soft: rgba(232, 89, 12, 0.12);
+  --b: #2563eb;
+  --b-text: #1d4fc4;
+  --b-soft: rgba(37, 99, 235, 0.12);
+  --accent: #e8590c;
+  --accent-soft: rgba(232, 89, 12, 0.12);
+}
+[data-theme="dark"][data-accent="sunset"] {
+  --a: #ff9a5c;
+  --a-text: #ffb27f;
+  --a-soft: rgba(255, 154, 92, 0.16);
+  --b: #6ea8ff;
+  --b-text: #93bdff;
+  --b-soft: rgba(110, 168, 255, 0.16);
+  --accent: #ffa36b;
+  --accent-soft: rgba(255, 163, 107, 0.16);
+}
+[data-accent="lavender"] {
+  --a: #7c4dde;
+  --a-text: #6237c4;
+  --a-soft: rgba(124, 77, 222, 0.12);
+  --b: #db2777;
+  --b-text: #b81f63;
+  --b-soft: rgba(219, 39, 119, 0.12);
+  --accent: #7c4dde;
+  --accent-soft: rgba(124, 77, 222, 0.12);
+}
+[data-theme="dark"][data-accent="lavender"] {
+  --a: #b08cff;
+  --a-text: #c6aeff;
+  --a-soft: rgba(176, 140, 255, 0.16);
+  --b: #ff7ab0;
+  --b-text: #ff9cc4;
+  --b-soft: rgba(255, 122, 176, 0.16);
+  --accent: #b89cff;
+  --accent-soft: rgba(184, 156, 255, 0.16);
 }
 
 * {
@@ -91,6 +189,8 @@ html {
 body {
   margin: 0;
   min-height: 100vh;
+  /* どこかの部品が画面より広くなっても、ページ全体が横に動いたり縮んで見えたりしないように（はみ出した分は切る） */
+  overflow-x: clip;
   font-family: var(--font-body);
   font-size: 0.9063rem;
   line-height: 1.65;
@@ -503,6 +603,26 @@ h1, h2, h3, h4, p {
   border-radius: 0.75rem;
   background: var(--surface-2);
   border: 1px solid var(--border);
+  /* 選択肢が多くても画面からはみ出さない（はみ出す分は .is-scroll で横に動かせる） */
+  max-width: 100%;
+  min-width: 0;
+}
+
+.segmented > button {
+  flex-shrink: 0;
+}
+
+/* 選択肢が入りきらないときだけ、横にスクロールできるようにする（JS が付ける） */
+.segmented.is-scroll {
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  touch-action: pan-x pan-y;
+}
+
+.segmented.is-scroll::-webkit-scrollbar {
+  display: none;
 }
 
 .segmented button {
@@ -556,8 +676,7 @@ h1, h2, h3, h4, p {
   background: linear-gradient(180deg, rgba(255, 255, 255, 0.92) 0%, rgba(255, 255, 255, 0.62) 100%);
   border: 1px solid rgba(255, 255, 255, 0.95);
   box-shadow: 0 0.25rem 0.75rem rgba(20, 30, 60, 0.13), inset 0 1px 0 rgba(255, 255, 255, 0.9);
-  -webkit-backdrop-filter: blur(0.375rem) saturate(1.4);
-  backdrop-filter: blur(0.375rem) saturate(1.4);
+  /* 枠の下はバー自身の背景だけなので、ぼかし（backdrop-filter）は見た目が変わらず重いだけ。付けない */
 }
 
 [data-theme="dark"] .glass-pill {
@@ -782,6 +901,40 @@ h1, h2, h3, h4, p {
   display: block;
   width: 100%;
   overflow: visible;
+}
+
+/* なぞっている位置の縦線と点（位置は transform で動かすだけなので、グラフ本体は描き直さない） */
+.chart-cursor {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+  will-change: transform;
+  z-index: 2;
+}
+
+.chart-cursor-line {
+  position: absolute;
+  left: -0.75px;
+  width: 1.5px;
+  background: var(--cursor);
+  opacity: 0.55;
+}
+
+.chart-cursor-dot {
+  position: absolute;
+  left: -7.25px;
+  top: -7.25px;
+  width: 14.5px;
+  height: 14.5px;
+  box-sizing: border-box;
+  border-radius: 50%;
+  background: var(--cursor);
+  border: 2.5px solid var(--surface);
+  box-shadow: 0 0 0 3.75px color-mix(in srgb, var(--cursor) 18%, transparent);
+  will-change: transform;
 }
 
 .chart-tooltip {
@@ -1195,6 +1348,14 @@ h1, h2, h3, h4, p {
   border-bottom-right-radius: 0.3125rem;
 }
 
+/* グループで、比べる2人以外のメンバー */
+.bubble.o {
+  align-self: flex-start;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-bottom-left-radius: 0.3125rem;
+}
+
 .bubble-meta {
   font-size: 0.625rem;
   color: var(--muted);
@@ -1313,6 +1474,7 @@ h1, h2, h3, h4, p {
 
 .msg-sender.a { color: var(--a-text); }
 .msg-sender.b { color: var(--b-text); }
+.msg-sender.o { color: var(--text-2); }
 
 .msg-text {
   word-break: break-word;
@@ -1697,11 +1859,43 @@ h1, h2, h3, h4, p {
   display: flex;
   flex-direction: column;
   gap: 0.625rem;
-  min-height: 23.75rem;
-  max-height: 62vh;
+  /* 高さを決めておき、中の変化が外のレイアウトに広がらないようにする（吹き出しを足すたびに画面全体を計算し直さない）。
+     スマホでは以前の「最小 23.75rem・最大 62vh」で中身がいっぱいのときと同じ高さ。大きな画面では 40rem まで */
+  height: max(23.75rem, min(62vh, 40rem));
+  contain: strict;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 0.375rem 0.125rem 0.625rem;
-  scroll-behavior: smooth;
+  /* なめらかスクロールは、1秒に何回も下へ送ると動き続けて重くなるので使わない（吹き出しが下からふわっと出る動きで十分） */
+}
+
+.replay-stage > * {
+  flex-shrink: 0;
+}
+
+/* 吹き出し20件ずつのかたまり。中の計算をかたまりの中に閉じ込める（外の高さは中身で決まる） */
+.replay-chunk {
+  display: flex;
+  flex-direction: column;
+  gap: 0.625rem;
+  contain: layout style;
+}
+
+.replay-bar.rush i {
+  transition: none;
+}
+
+.replay-in {
+  animation: fadeIn 0.3s var(--ease) both;
+}
+
+.replay-stage.fast .replay-in {
+  animation-duration: 0.2s;
+}
+
+/* 「超はやい」は1秒に10件流れるので、1つずつの動きは省く（動き続けると画面の更新が止まらず重くなる） */
+.replay-stage.rush .replay-in {
+  animation: none;
 }
 
 .replay-controls {
@@ -1729,6 +1923,15 @@ h1, h2, h3, h4, p {
   background: var(--a);
   border-radius: 62.4375rem;
   transition: width 0.2s linear;
+}
+
+/* 再生の進み具合：幅ではなく伸び縮み（transform）で表すと、描き直しの計算がいらず軽い */
+.replay-bar i {
+  width: 100%;
+  border-radius: 0;
+  transform-origin: left center;
+  transform: scaleX(0);
+  transition: transform 0.2s linear;
 }
 
 .replay-day-label {
@@ -1797,7 +2000,7 @@ h1, h2, h3, h4, p {
 }
 
 .fade-in {
-  animation: fadeIn 0.4s var(--ease) both;
+  animation: fadeIn 0.22s var(--ease) both;
 }
 
 @keyframes fadeIn {
@@ -2019,6 +2222,10 @@ h1, h2, h3, h4, p {
   padding: 1.125rem 1rem calc(1.25rem + env(safe-area-inset-bottom));
   box-shadow: var(--shadow-lg);
   animation: sheetUp 0.28s var(--ease) both;
+  /* 画面が低いとき（横向き・文字を大きくしたとき）も、下のほうのボタンまで届くように */
+  max-height: calc(100% - 1rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 @keyframes sheetUp {
@@ -2055,6 +2262,19 @@ h1, h2, h3, h4, p {
 
 @media (min-width: 961px) {
   .sheet-backdrop { display: none; }
+  /* 設定・会話の選択は、パソコンの画面でも真ん中に出す */
+  .sheet-backdrop.sheet-anywhere {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 1.5rem;
+  }
+  .sheet-anywhere > .sheet {
+    max-width: 30rem;
+    border-radius: 1.375rem;
+    border-bottom: 1px solid var(--border);
+    padding-bottom: 1.25rem;
+  }
 }
 
 @media (max-width: 380px) {
@@ -2063,8 +2283,14 @@ h1, h2, h3, h4, p {
 
 .sheet-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 0.5rem;
   margin-bottom: 0.875rem;
+}
+
+/* 幅が狭い・文字が大きいときは、ボタンを折り返して画面からはみ出さないようにする */
+.sheet-actions > .btn:not(.btn-icon) {
+  flex: 1 1 auto;
 }
 
 
@@ -2871,6 +3097,7 @@ button.chip:hover { border-color: var(--border-strong); }
 
 .mini-thread-msg.a { align-self: flex-start; background: var(--a-soft); border-bottom-left-radius: 0.3rem; }
 .mini-thread-msg.b { align-self: flex-end; background: var(--b-soft); border-bottom-right-radius: 0.3rem; }
+.mini-thread-msg.o { align-self: flex-start; background: var(--surface-2); border-bottom-left-radius: 0.3rem; }
 
 .mini-thread-meta {
   display: block;
@@ -2942,7 +3169,7 @@ button.chip:hover { border-color: var(--border-strong); }
 /* はじめての記録 */
 .first-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(14rem, 100%), 1fr));
   gap: 0.625rem;
 }
 
@@ -2977,7 +3204,7 @@ button.chip:hover { border-color: var(--border-strong); }
 /* 年ごとのまとめ */
 .year-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(9.5rem, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(9.5rem, 100%), 1fr));
   gap: 0.5rem;
 }
 
@@ -3091,16 +3318,950 @@ button.chip:hover { border-color: var(--border-strong); }
 /* 会話のくせ */
 .habit-list {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(15rem, 100%), 1fr));
   gap: 1rem 1.5rem;
 }
 
 .habit-row { display: flex; flex-direction: column; gap: 0.375rem; }
-.habit-head { display: flex; justify-content: space-between; gap: 0.5rem; font-size: 0.875rem; color: var(--text-2); }
+.habit-head { display: flex; justify-content: space-between; gap: 0.5rem; font-size: 0.875rem; color: var(--text-2); flex-wrap: wrap; }
 .habit-head strong { color: var(--text); }
 
 .resume-top {
   max-width: 70rem;
   width: calc(100% - 2 * clamp(1.25rem, 4vw, 3rem));
   margin: 0 auto 0.5rem;
+}
+
+/* 保存したトークの一覧 */
+.saved-wrap .resume-card {
+  margin-bottom: 0;
+}
+
+.saved-wrap .resume-text {
+  flex: 1 1 12rem;
+}
+
+.saved-list {
+  margin-top: 0.625rem;
+  padding: 0.75rem 0.875rem 0.625rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+}
+
+.saved-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.5rem;
+  margin-bottom: 0.375rem;
+}
+
+.saved-list ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.saved-item {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  border-top: 1px solid var(--border);
+}
+
+.saved-item:first-child {
+  border-top: 0;
+}
+
+.saved-open {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  padding: 0.625rem 0.25rem;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  border-radius: 0.625rem;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.saved-open:hover:not(:disabled),
+.saved-open:active:not(:disabled) {
+  background: var(--surface-2);
+}
+
+.saved-open:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.saved-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  border-radius: 0.625rem;
+  background: var(--a-soft);
+  color: var(--a-text);
+}
+
+.saved-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.0625rem;
+}
+
+.saved-text strong {
+  font-size: 0.9063rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.saved-text .small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.saved-go {
+  flex: none;
+  color: var(--muted);
+}
+
+.saved-more {
+  display: block;
+  width: 100%;
+  padding: 0.5rem;
+  border: 0;
+  border-top: 1px solid var(--border);
+  background: none;
+  color: var(--a-text);
+  font: inherit;
+  font-size: 0.8125rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.saved-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.375rem 0.75rem;
+  margin-top: 0.375rem;
+  padding-top: 0.5rem;
+  border-top: 1px solid var(--border);
+}
+
+.saved-foot .small {
+  flex: 1 1 14rem;
+  line-height: 1.5;
+}
+
+/* 「比べる」で保存したトークを選ぶ */
+.compare-saved {
+  flex: 0 1 15rem;
+  min-width: 0;
+  width: auto;
+  max-width: 100%;
+}
+
+/* 押すと「消す」に変わる削除ボタン */
+.btn.is-armed {
+  border-color: var(--neg);
+  background: var(--neg-soft);
+  color: var(--neg);
+}
+
+.btn-icon.is-armed {
+  width: auto;
+  padding: 0 0.625rem;
+  gap: 0.25rem;
+  font-size: 0.75rem;
+}
+
+.btn-danger {
+  border-color: var(--neg);
+  background: var(--neg-soft);
+  color: var(--neg);
+}
+
+.remember-ask {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin-top: 0.625rem;
+  padding: 0.75rem 0.875rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  font-size: 0.8125rem;
+  color: var(--text-2);
+  text-align: left;
+}
+
+.remember-ask-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+
+/* ------------------------------------------------------------------
+   グループ：メンバー画面
+------------------------------------------------------------------ */
+.member-hero-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem 1.25rem;
+}
+
+.member-king {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  padding: 0.5rem 0.875rem 0.5rem 0.5rem;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  min-width: 0;
+}
+
+.member-king strong {
+  font-family: var(--font-display);
+}
+
+.member-king-icon {
+  display: grid;
+  place-items: center;
+  width: 2.125rem;
+  height: 2.125rem;
+  border-radius: 50%;
+  background: var(--surface);
+  color: #d4a017;
+  flex: none;
+}
+
+.member-pair {
+  margin-top: 1rem;
+  padding-top: 0.875rem;
+  border-top: 1px dashed var(--border);
+  display: grid;
+  gap: 0.5rem;
+}
+
+.member-pair-label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.25rem 0.625rem;
+}
+
+.member-pair-selects {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.member-pair-x {
+  color: var(--muted);
+  font-weight: 700;
+}
+
+.chip-scroll {
+  display: flex;
+  gap: 0.375rem;
+  overflow-x: auto;
+  padding: 0.125rem 0.125rem 0.5rem;
+  margin: 0 -0.125rem 0.5rem;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+
+.chip-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+.chip-scroll .chip {
+  flex: none;
+  cursor: pointer;
+}
+
+.member-rank {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.75rem;
+}
+
+.member-rank-row {
+  display: flex;
+  gap: 0.625rem;
+  align-items: flex-start;
+}
+
+.member-rank-no {
+  flex: none;
+  width: 1.625rem;
+  height: 1.625rem;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 0.75rem;
+  font-weight: 700;
+  background: var(--surface-2);
+  color: var(--muted);
+}
+
+.member-rank-no.top1 { background: linear-gradient(140deg, #ffe48a, #f2b705); color: #5c4300; }
+.member-rank-no.top2 { background: linear-gradient(140deg, #eef1f6, #b9c1cf); color: #3d4554; }
+.member-rank-no.top3 { background: linear-gradient(140deg, #f6d3b3, #cd8a52); color: #4f2b0c; }
+
+.member-rank-main {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 0.25rem;
+}
+
+.member-rank-line {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.member-rank-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.member-rank-value {
+  flex: none;
+  font-size: 0.9375rem;
+}
+
+.member-rank-track {
+  height: 0.4375rem;
+  border-radius: 999px;
+  background: var(--surface-2);
+  overflow: hidden;
+}
+
+.member-rank-track > i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+}
+
+.member-dot {
+  display: inline-block;
+  width: 0.5625rem;
+  height: 0.5625rem;
+  border-radius: 50%;
+  flex: none;
+}
+
+.pair-list {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.pair-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.625rem;
+}
+
+.pair-names {
+  display: flex;
+  align-items: baseline;
+  gap: 0.375rem;
+  margin-bottom: 0.25rem;
+  font-weight: 600;
+  min-width: 0;
+}
+
+.pair-names > span:not(.pair-arrow) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pair-names strong {
+  margin-left: auto;
+  flex: none;
+}
+
+.pair-arrow {
+  color: var(--muted);
+  flex: none;
+}
+
+.member-sig {
+  display: grid;
+  gap: 0.625rem;
+}
+
+.member-sig-row {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  flex-wrap: wrap;
+}
+
+.member-sig-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  font-weight: 600;
+  min-width: 5.5rem;
+}
+
+.member-sig-words {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem;
+}
+
+.member-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem 0.875rem;
+  margin-bottom: 0.75rem;
+  font-size: 0.75rem;
+  color: var(--text-2);
+}
+
+.member-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3125rem;
+}
+
+.stack-bars {
+  display: flex;
+  align-items: flex-end;
+  gap: 0.25rem;
+  height: 11rem;
+  padding-bottom: 1.25rem;
+  position: relative;
+}
+
+.stack-col {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: stretch;
+  position: relative;
+}
+
+.stack-col-bar {
+  display: flex;
+  flex-direction: column;
+  border-radius: 0.3125rem 0.3125rem 0.125rem 0.125rem;
+  overflow: hidden;
+  min-height: 2px;
+}
+
+.stack-col-bar > i {
+  display: block;
+  min-height: 1px;
+}
+
+.stack-col-label {
+  position: absolute;
+  bottom: -1.125rem;
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 0.5625rem;
+  color: var(--faint);
+  white-space: nowrap;
+}
+
+.stack-col:nth-child(even) .stack-col-label {
+  visibility: hidden;
+}
+
+@media (min-width: 48rem) {
+  .stack-col:nth-child(even) .stack-col-label {
+    visibility: visible;
+  }
+}
+
+.btn.btn-sm {
+  padding: 0.3125rem 0.625rem;
+  font-size: 0.75rem;
+  gap: 0.125rem;
+}
+
+/* ------------------------------------------------------------------
+   変化の画面
+------------------------------------------------------------------ */
+.trend-hl-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.5rem;
+}
+
+.trend-hl {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.625rem;
+  padding: 0.625rem 0.75rem;
+  border-radius: 0.75rem;
+  background: var(--surface-2);
+  font-size: 0.8125rem;
+  line-height: 1.5;
+}
+
+.trend-hl-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  border-radius: 50%;
+  background: var(--surface);
+  color: var(--muted);
+}
+
+.trend-hl.pos .trend-hl-icon { color: var(--pos); background: var(--pos-soft); }
+.trend-hl.neg .trend-hl-icon { color: var(--neg); background: var(--neg-soft); }
+.trend-hl.flat .trend-hl-icon { color: var(--accent); background: var(--accent-soft); }
+
+.mood-head {
+  display: flex;
+  align-items: flex-end;
+  gap: 1rem;
+  margin-bottom: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.mood-meter {
+  flex: 1 1 10rem;
+  height: 0.625rem;
+  border-radius: 999px;
+  background: var(--neg-soft);
+  overflow: hidden;
+  margin-bottom: 0.625rem;
+}
+
+.mood-meter > i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--pos) 70%, transparent), var(--pos));
+}
+
+.mood-samples {
+  margin-top: 0.875rem;
+  padding: 0.75rem 0.875rem;
+  border-radius: 0.75rem;
+  background: var(--pos-soft);
+  display: grid;
+  gap: 0.25rem;
+}
+
+.mood-samples p {
+  margin: 0;
+  font-size: 0.8125rem;
+}
+
+.mood-samples p .small {
+  margin-left: 0.375rem;
+}
+
+.trend-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.875rem;
+  margin-bottom: 0.5rem;
+  font-size: 0.75rem;
+  color: var(--text-2);
+}
+
+.trend-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+}
+
+.trend-legend i {
+  display: inline-block;
+  width: 0.875rem;
+  height: 0.1875rem;
+  border-radius: 999px;
+}
+
+.hotday-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.875rem;
+}
+
+.hotday {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.625rem;
+}
+
+.hotday-main {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 0.25rem;
+}
+
+.hotday-line {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.5rem;
+}
+
+.hotday-sample {
+  margin: 0.125rem 0 0;
+  font-size: 0.8125rem;
+  color: var(--text-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hotday-sample .small {
+  margin-left: 0.375rem;
+}
+
+/* 期間をしぼったストーリー */
+.story-scopes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem;
+  margin-top: -0.25rem;
+}
+
+.story-scopes .chip {
+  cursor: pointer;
+}
+
+
+/* 表示の設定 */
+.settings-section + .settings-section {
+  margin-top: 1.125rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--border);
+}
+
+.settings-label {
+  display: block;
+  font-weight: 700;
+  font-size: 0.8125rem;
+  margin-bottom: 0.5rem;
+}
+
+.accent-list {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 0.5rem;
+}
+
+.accent-option {
+  display: grid;
+  justify-items: center;
+  gap: 0.3125rem;
+  padding: 0.5rem 0.25rem;
+  border-radius: 0.75rem;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-2);
+  font: inherit;
+  font-size: 0.6875rem;
+  cursor: pointer;
+}
+
+.accent-option[aria-pressed="true"] {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 0.1875rem var(--accent-soft);
+  color: var(--text);
+  font-weight: 700;
+}
+
+.accent-dots {
+  display: flex;
+}
+
+.accent-dots i {
+  width: 1.125rem;
+  height: 1.125rem;
+  border-radius: 50%;
+  border: 2px solid var(--surface);
+}
+
+.accent-dots i + i {
+  margin-left: -0.375rem;
+}
+
+.switch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  cursor: pointer;
+}
+
+.switch {
+  position: relative;
+  flex: none;
+  width: 2.75rem;
+  height: 1.625rem;
+}
+
+.switch input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  margin: 0;
+  cursor: pointer;
+}
+
+.switch span {
+  position: absolute;
+  inset: 0;
+  border-radius: 999px;
+  background: var(--surface-3);
+  transition: background 0.18s;
+  pointer-events: none;
+}
+
+.switch span::after {
+  content: "";
+  position: absolute;
+  top: 0.1875rem;
+  left: 0.1875rem;
+  width: 1.25rem;
+  height: 1.25rem;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+  transition: transform 0.18s var(--ease);
+}
+
+.switch input:checked + span {
+  background: var(--accent);
+}
+
+.switch input:checked + span::after {
+  transform: translateX(1.125rem);
+}
+
+.switch input:focus-visible + span {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* ランキングのバーが、左からすっと伸びる（位置の変化だけなので軽い） */
+@media (prefers-reduced-motion: no-preference) {
+  .member-rank-track > i {
+    transform-origin: left center;
+    animation: bar-grow 0.6s var(--ease) both;
+  }
+}
+
+@keyframes bar-grow {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+/* Discord 公式データ：会話を選ぶ画面 */
+.pkg-sheet {
+  max-height: min(86vh, 46rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+@media (min-width: 48rem) {
+  .pkg-sheet {
+    max-width: 34rem;
+    margin: 0 auto;
+    border-radius: 1.375rem;
+    border-bottom: 1px solid var(--border);
+    margin-bottom: 6vh;
+  }
+}
+
+.pkg-list {
+  list-style: none;
+  margin: 0.625rem 0 0;
+  padding: 0;
+  display: grid;
+  gap: 0.375rem;
+}
+
+.pkg-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.625rem 0.75rem;
+  border-radius: 0.875rem;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.pkg-item:hover {
+  border-color: var(--border-strong);
+  background: var(--surface-2);
+}
+
+.pkg-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  border-radius: 0.625rem;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.pkg-main {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 0.125rem;
+}
+
+.pkg-main strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pkg-count {
+  flex: none;
+  font-weight: 700;
+  font-size: 0.8125rem;
+}
+
+/* どこのトークかの小さな印 */
+.source-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.0625rem 0.4375rem;
+  border-radius: 999px;
+  font-size: 0.625rem;
+  font-weight: 700;
+  background: var(--accent-soft);
+  color: var(--accent);
+  letter-spacing: 0.02em;
+}
+
+.howto-tabs {
+  margin-top: 1.125rem;
+  display: flex;
+  gap: 0.375rem;
+}
+
+/* 入りきるときは真ん中に、入りきらないときは横にスクロール */
+.howto-tabs .chip {
+  flex: none;
+}
+
+.howto-tabs .chip:first-child {
+  margin-left: auto;
+}
+
+.howto-tabs .chip:last-child {
+  margin-right: auto;
+}
+
+.howto-tabs + .steps {
+  margin-top: 0.75rem;
+}
+
+.step strong {
+  color: var(--text-2);
+}
+
+.step .small {
+  display: block;
+  margin-top: 0.25rem;
+}
+
+.own-only-note {
+  display: flex;
+  gap: 0.625rem;
+  align-items: flex-start;
+  padding: 0.75rem 0.875rem;
+  border-radius: 0.875rem;
+  background: var(--accent-soft);
+  color: var(--text-2);
+  font-size: 0.75rem;
+  line-height: 1.6;
+}
+
+.own-only-note svg {
+  flex: none;
+  color: var(--accent);
+  margin-top: 0.125rem;
+}
+
+.name-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+}
+
+.name-sample {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.reaction-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem;
+  margin-top: 0.375rem;
+}
+
+.reaction-chips .chip {
+  cursor: default;
 }

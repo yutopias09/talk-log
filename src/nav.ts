@@ -1,4 +1,5 @@
 import type { IconName } from "./components/Icon";
+import type { ParsedChat } from "./lib/types";
 
 export type ViewKey =
   | "overview"
@@ -15,7 +16,11 @@ export type ViewKey =
   | "replay"
   | "memories"
   | "words"
-  | "calls";
+  | "calls"
+  | "trends"
+  | "members"
+  | "convs"
+  | "reactions";
 
 export interface ViewMeta {
   key: ViewKey;
@@ -57,6 +62,22 @@ export const VIEWS: ViewMeta[] = [
     icon: "pie",
     title: "内訳・ランキング",
     description: "メッセージの種類、よく使う言葉・絵文字、話題の傾向。",
+    group: "分析",
+  },
+  {
+    key: "members",
+    label: "メンバー",
+    icon: "users",
+    title: "メンバー",
+    description: "グループのメンバーごとのランキング、よく話す組み合わせ、口ぐせ。",
+    group: "分析",
+  },
+  {
+    key: "trends",
+    label: "変化",
+    icon: "trend",
+    title: "ふたりの変化",
+    description: "気持ち・返信の速さ・バランスの移り変わりと、盛り上がった日ランキング。",
     group: "分析",
   },
   {
@@ -147,6 +168,22 @@ export const VIEWS: ViewMeta[] = [
     description: "ふたりの記録を画像にして保存・共有。",
     group: "ツール",
   },
+  {
+    key: "convs",
+    label: "会話",
+    icon: "crown",
+    title: "会話ランキング",
+    description: "どのDM・サーバーでよく話しているか。会話ごとの移り変わりも。",
+    group: "分析",
+  },
+  {
+    key: "reactions",
+    label: "反応",
+    icon: "heart",
+    title: "リアクション",
+    description: "メッセージについたリアクション。よく使う絵文字や、だれがよく反応しているか。",
+    group: "分析",
+  },
 ];
 
 export const VIEW_MAP: Record<ViewKey, ViewMeta> = Object.fromEntries(
@@ -155,3 +192,17 @@ export const VIEW_MAP: Record<ViewKey, ViewMeta> = Object.fromEntries(
 
 export const PRIMARY_VIEWS: ViewKey[] = ["overview", "detail", "hourly", "breakdown"];
 export const MOBILE_VIEWS: ViewKey[] = ["overview", "history", "hourly", "breakdown", "share"];
+/** グループのトークでは、時間帯の代わりにメンバーを下のタブに出す */
+export const MOBILE_VIEWS_GROUP: ViewKey[] = ["overview", "members", "history", "breakdown", "share"];
+/** Discord の「すべての会話」では、時間帯の代わりに会話ランキングを下のタブに出す */
+export const MOBILE_VIEWS_CONVS: ViewKey[] = ["overview", "convs", "history", "breakdown", "share"];
+/** グループのトークのときだけ出す画面 */
+export const GROUP_ONLY_VIEWS: ViewKey[] = ["members"];
+
+/** このトークで出せる画面か（メンバーはグループだけ、会話ランキングとリアクションはデータがあるときだけ） */
+export function viewAvailable(key: ViewKey, chat: ParsedChat, group: boolean): boolean {
+  if (key === "members") return group;
+  if (key === "convs") return !!chat.extra?.convs?.length;
+  if (key === "reactions") return !!chat.extra?.reactions?.total;
+  return true;
+}
