@@ -1,7 +1,8 @@
 // 追加の分析：通話・○年前の今日・はじめての記録・空いた期間・年ごとのまとめ・
 // 言葉の推移・口ぐせ・リンク集・会話のくせ・記念日
-import { emojiRanking, isCountableWord, streakSegments, textForCounting, tokenize, URL_RE, wordRanking } from "./analytics";
-import { dayMs } from "./parse";
+import { countingTexts, emojiRanking, sliceMessages, streakSegments, URL_RE, wordCounts, wordRanking } from "./analytics";
+import { memoOn } from "./memo";
+import { addDays, dayMs } from "./parse";
 import type { DayStat, Message, Names, ParsedChat } from "./types";
 
 /* ------------------------------------------------------------------ */
@@ -70,7 +71,7 @@ export interface CallStats {
   weekday: number[];
 }
 
-export function callStats(messages: Message[], names: Names): CallStats {
+function callStatsRaw(messages: Message[], names: Names): CallStats {
   const calls: CallRecord[] = [];
   const missed: { date: string; time: string; caller: string }[] = [];
   for (const m of messages) {
@@ -200,7 +201,7 @@ export interface Gap {
   after: Message | null;
 }
 
-export function longestGaps(chat: ParsedChat, limit = 5): Gap[] {
+function longestGapsRaw(chat: ParsedChat, limit = 5): Gap[] {
   const { RAW, messages } = chat;
   const gaps: Gap[] = [];
   for (let i = 1; i < RAW.length; i++) {
@@ -245,18 +246,34 @@ export function chatForYear(chat: ParsedChat, year: string): ParsedChat {
   const RAW = chat.RAW.filter((d) => d.date.startsWith(year));
   const from = lowerBound(chat.messages, `${year}-01-01`);
   const to = lowerBound(chat.messages, `${Number(year) + 1}-01-01`);
-  const messages = chat.messages.slice(from, to);
+  const messages = sliceMessages(chat.messages, from, to);
   return {
     ...chat,
     RAW,
     HOURLY_BY_DAY: chat.HOURLY_BY_DAY.filter((h) => h.date.startsWith(year)),
     messages,
     messageCount: messages.length,
-    chatTitle: `${year}年のふたり`,
+    chatTitle: `${year}年の${(chat.members?.length || 0) >= 3 ? "みんな" : "ふたり"}`,
   };
 }
 
-export function yearSummary(chat: ParsedChat, year: string): YearSummary | null {
+/** トークの一部の期間（from〜to、日付は YYYY-MM-DD）を、1つのトークとして取り出す */
+export function chatForRange(chat: ParsedChat, from: string, to: string, title: string): ParsedChat {
+  const RAW = chat.RAW.filter((d) => d.date >= from && d.date <= to);
+  const start = lowerBound(chat.messages, from);
+  const end = lowerBound(chat.messages, addDays(to, 1));
+  const messages = sliceMessages(chat.messages, start, end);
+  return {
+    ...chat,
+    RAW,
+    HOURLY_BY_DAY: chat.HOURLY_BY_DAY.filter((h) => h.date >= from && h.date <= to),
+    messages,
+    messageCount: messages.length,
+    chatTitle: title,
+  };
+}
+
+function yearSummaryRaw(chat: ParsedChat, year: string): YearSummary | null {
   const sub = chatForYear(chat, year);
   if (!sub.RAW.length) return null;
   let total = 0;
@@ -282,7 +299,8 @@ export function yearSummary(chat: ParsedChat, year: string): YearSummary | null 
     chars,
     peak,
     longestStreak: segs.reduce((m, s) => Math.max(m, s.length), 0),
-    words: wordRanking(sub.messages, 5),
+    // 言葉は時間がかかるので別に出す（yearWords）。下ごしらえが済んでから画面で取り出す
+    words: [],
     emojis: emojiRanking(sub.messages, 5),
     calls: calls.calls.length,
     callSec: calls.totalSec,
@@ -296,9 +314,11 @@ export function yearSummary(chat: ParsedChat, year: string): YearSummary | null 
 
 export interface WordTrend {
   word: string;
-  months: { ym: string; label: string; a: number; b: number }[];
+  months: { ym: string; label: string; a: number; b: number; o: number }[];
   totalA: number;
   totalB: number;
+  /** グループで、比べる2人以外のメンバーが使った回数 */
+  totalO: number;
   first: Message | null;
   last: Message | null;
   peakMonth: string | null;
@@ -314,17 +334,17 @@ function countOccurrences(hay: string, needle: string): number {
   return n;
 }
 
-export function wordTrend(chat: ParsedChat, word: string): WordTrend | null {
+function wordTrendRaw(chat: ParsedChat, word: string): WordTrend | null {
   const q = word.normalize("NFKC").toLowerCase().trim();
   if (!q || !chat.RAW.length) return null;
-  const monthMap = new Map<string, { a: number; b: number }>();
+  const monthMap = new Map<string, { a: number; b: number; o: number }>();
   // 期間中のすべての月を0で用意しておく（使っていない月も見えるように）
   const firstYm = chat.RAW[0].date.slice(0, 7);
   const lastYm = chat.RAW[chat.RAW.length - 1].date.slice(0, 7);
   let [yy, mm] = firstYm.split("-").map(Number);
   for (let guard = 0; guard < 600; guard++) {
     const ym = `${yy}-${String(mm).padStart(2, "0")}`;
-    monthMap.set(ym, { a: 0, b: 0 });
+    monthMap.set(ym, { a: 0, b: 0, o: 0 });
     if (ym === lastYm) break;
     mm++;
     if (mm > 12) {
@@ -334,13 +354,17 @@ export function wordTrend(chat: ParsedChat, word: string): WordTrend | null {
   }
   let totalA = 0;
   let totalB = 0;
+  let totalO = 0;
   let first: Message | null = null;
   let last: Message | null = null;
-  for (const m of chat.messages) {
-    if (m.type !== "text") continue;
-    const text = textForCounting(m.content);
+  // 言葉の下ごしらえで整えた本文を使い回す（整え直さない）
+  const msgs = chat.messages;
+  const texts = countingTexts(msgs);
+  for (let i = 0; i < msgs.length; i++) {
+    const text = texts[i];
     if (!text) continue;
-    const n = countOccurrences(text.normalize("NFKC").toLowerCase(), q);
+    const m = msgs[i];
+    const n = countOccurrences(text, q);
     if (!n) continue;
     if (!first) first = m;
     last = m;
@@ -348,9 +372,12 @@ export function wordTrend(chat: ParsedChat, word: string): WordTrend | null {
     if (m.sender === chat.names.a) {
       totalA += n;
       if (cur) cur.a += n;
-    } else {
+    } else if (m.sender === chat.names.b) {
       totalB += n;
       if (cur) cur.b += n;
+    } else {
+      totalO += n;
+      if (cur) cur.o += n;
     }
   }
   const months = [...monthMap.entries()].map(([ym, v]) => ({
@@ -361,12 +388,12 @@ export function wordTrend(chat: ParsedChat, word: string): WordTrend | null {
   let peakMonth: string | null = null;
   let best = 0;
   for (const m of months) {
-    if (m.a + m.b > best) {
-      best = m.a + m.b;
+    if (m.a + m.b + m.o > best) {
+      best = m.a + m.b + m.o;
       peakMonth = m.ym;
     }
   }
-  return { word: word.trim(), months, totalA, totalB, first, last, peakMonth };
+  return { word: word.trim(), months, totalA, totalB, totalO, first, last, peakMonth };
 }
 
 /* ------------------------------------------------------------------ */
@@ -378,22 +405,15 @@ export interface Signature {
   theirs: number;
 }
 
-export function signatureWords(messages: Message[], names: Names, limit = 8): { a: Signature[]; b: Signature[] } {
-  const ca = new Map<string, number>();
-  const cb = new Map<string, number>();
-  let na = 0;
-  let nb = 0;
-  for (const m of messages) {
-    if (m.type !== "text") continue;
-    const isA = m.sender === names.a;
-    const map = isA ? ca : cb;
-    for (const w of tokenize(textForCounting(m.content))) {
-      if (!isCountableWord(w)) continue;
-      map.set(w, (map.get(w) || 0) + 1);
-      if (isA) na++;
-      else nb++;
-    }
-  }
+function signatureWordsRaw(messages: Message[], names: Names, limit = 8): { a: Signature[]; b: Signature[] } {
+  // 言葉の回数は、ランキングと同じ数え結果を使い回す
+  const wc = wordCounts(messages);
+  const none = new Map<string, number>();
+  const ca = wc.bySender.get(names.a) ?? none;
+  const same = names.a === names.b;
+  const cb = (!same && wc.bySender.get(names.b)) || none;
+  const na = wc.words.get(names.a) || 0;
+  const nb = same ? 0 : wc.words.get(names.b) || 0;
   const vocab = new Set([...ca.keys(), ...cb.keys()]);
   const V = Math.max(1, vocab.size);
   const alpha = 0.5;
@@ -445,7 +465,7 @@ function linkKind(domain: string): string {
   return "その他";
 }
 
-export function sharedLinks(messages: Message[]): SharedLink[] {
+function sharedLinksRaw(messages: Message[]): SharedLink[] {
   const out: SharedLink[] = [];
   for (const m of messages) {
     if (m.content.indexOf("http") < 0) continue;
@@ -483,7 +503,7 @@ const MORNING_RE = /おは(よう|よ|ー|〜)|good ?morning/i;
 const NIGHT_RE = /おやす|good ?night/i;
 
 /** 3時間以上あいたら「新しい会話」として数える */
-export function conversationHabits(messages: Message[], names: Names, gapMinutes = 180): Habits {
+function conversationHabitsRaw(messages: Message[], names: Names, gapMinutes = 180): Habits {
   const start = new Map<string, number>([
     [names.a, 0],
     [names.b, 0],
@@ -583,4 +603,45 @@ export function nextDayMilestone(dayCount: number): { days: number; inDays: numb
   for (const d of marks) if (d >= dayCount) return { days: d, inDays: d - dayCount };
   const d = Math.ceil((dayCount + 1) / 1000) * 1000;
   return { days: d, inDays: d - dayCount };
+}
+
+
+// ---- 同じトーク・同じ配列への同じ集計は使い回す ----
+
+export function callStats(messages: Message[], names: Names): ReturnType<typeof callStatsRaw> {
+  return memoOn(messages, `callStats:${names.a}\u0000${names.b}`, () => callStatsRaw(messages, names));
+}
+
+export function signatureWords(messages: Message[], names: Names, limit = 8): ReturnType<typeof signatureWordsRaw> {
+  return memoOn(messages, `signatureWords:${names.a}\u0000${names.b}:${limit}`, () => signatureWordsRaw(messages, names, limit));
+}
+
+export function sharedLinks(messages: Message[]): ReturnType<typeof sharedLinksRaw> {
+  return memoOn(messages, "sharedLinks", () => sharedLinksRaw(messages));
+}
+
+export function conversationHabits(messages: Message[], names: Names, gapMinutes = 180): ReturnType<typeof conversationHabitsRaw> {
+  return memoOn(messages, `conversationHabits:${names.a}\u0000${names.b}:${gapMinutes}`, () => conversationHabitsRaw(messages, names, gapMinutes));
+}
+
+// 集計の結果は、トークの入れもの（chat）ではなく、メッセージの配列ごとに覚える。
+// 期間でしぼったトーク（ストーリーなど）は開くたびに入れものが新しくなるが、配列は同じものを使い回すので、
+// 同じ期間なら前の結果がそのまま使える（名前で結果が変わるものは、名前も覚える名前に入れる）
+const who = (chat: ParsedChat) => `${chat.names.a}\u0000${chat.names.b}`;
+
+export function yearSummary(chat: ParsedChat, year: string): ReturnType<typeof yearSummaryRaw> {
+  return memoOn(chat.messages, `yearSummary:${year}:${who(chat)}`, () => yearSummaryRaw(chat, year));
+}
+
+export function wordTrend(chat: ParsedChat, word: string): ReturnType<typeof wordTrendRaw> {
+  return memoOn(chat.messages, `wordTrend:${word}:${who(chat)}`, () => wordTrendRaw(chat, word));
+}
+
+export function longestGaps(chat: ParsedChat, limit = 5): ReturnType<typeof longestGapsRaw> {
+  return memoOn(chat.messages, `longestGaps:${limit}:${who(chat)}`, () => longestGapsRaw(chat, limit));
+}
+
+/** その年によく使った言葉（トーク全体の言葉の下ごしらえが済んでいれば一瞬） */
+export function yearWords(chat: ParsedChat, year: string, limit = 5): { word: string; count: number }[] {
+  return memoOn(chat.messages, `yearWords:${year}:${limit}`, () => wordRanking(chatForYear(chat, year).messages, limit));
 }

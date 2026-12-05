@@ -2,6 +2,11 @@ import { emojiRanking, hotConversation, milestones, wordRanking, WEEKDAY_LABELS,
 import { fmtDateJP, fmtDateShort, fmtInt } from "./format";
 import { dayMs, weekdayOf } from "./parse";
 import type { Names, ParsedChat, StreakSegment } from "./types";
+import { isGroup, memberCountsIn, memberStats, replyPairs, isSolo } from "./group";
+import { moodTrend } from "./trends";
+
+/** どの期間のストーリーか（全期間・今年・今月・選んでいる期間） */
+export type StoryScope = "all" | "year" | "month" | "range";
 
 /** ストーリー（インスタのストーリーズ風のふり返り）の1枚 */
 export interface StorySlide {
@@ -16,6 +21,8 @@ export interface StorySlide {
   hint?: string;
   rows?: { label: string; pct: number; count: number }[];
   items?: { label: string; value: number }[];
+  /** ランキングの数字の単位（ふだんは「回」） */
+  unit?: string;
   topic?: HotConversation;
   names?: Names;
   bg: [string, string];
@@ -39,13 +46,16 @@ function spanDays(first: string, last: string): number {
 export function buildStorySlides(
   chat: ParsedChat,
   streaks: { longest: StreakSegment | null; current: StreakSegment | null },
+  scope: StoryScope = "all",
 ): StorySlide[] {
   const { RAW, messages, names, chatTitle, HOURLY_BY_DAY } = chat;
   const slides: StorySlide[] = [];
   const add = (s: Omit<StorySlide, "bg">) => slides.push({ ...s, bg: STORY_BGS[slides.length % STORY_BGS.length] });
   if (!RAW.length) return slides;
+  const group = isGroup(chat);
+  const who = group ? "みんな" : isSolo(chat) ? "あなた" : "ふたり";
 
-  const title = chatTitle || `${names.a} ⇄ ${names.b}`;
+  const title = chatTitle || (group ? "みんなのトーク" : `${names.a} ⇄ ${names.b}`);
   const first = RAW[0].date;
   const last = RAW[RAW.length - 1].date;
   const span = spanDays(first, last);
@@ -70,13 +80,17 @@ export function buildStorySlides(
 
   add({
     kind: "text",
-    emoji: "💌",
-    caption: "ふたりのトーク",
+    emoji: group ? "👥" : "💌",
+    caption: scope === "month" ? `今月の${who}` : scope === "year" ? `今年の${who}` : `${who}のトーク`,
     title,
-    sub: `${fmtDateJP(first)} 〜 ${fmtDateJP(last)}`,
+    sub: `${fmtDateJP(first)} 〜 ${fmtDateJP(last)}${group ? `・${fmtInt(chat.members.length)}人` : ""}`,
     hint: "タップで次へ ／ 長押しで一時停止",
   });
-  add({ kind: "text", emoji: "📅", caption: "トークを始めて", count: span, suffix: "日", sub: `そのうち ${fmtInt(RAW.length)}日 おしゃべりしました` });
+  if (scope === "all") {
+    add({ kind: "text", emoji: "📅", caption: "トークを始めて", count: span, suffix: "日", sub: `そのうち ${fmtInt(RAW.length)}日 おしゃべりしました` });
+  } else {
+    add({ kind: "text", emoji: "📅", caption: "おしゃべりした日", count: RAW.length, suffix: "日", sub: `${fmtInt(span)}日のうち` });
+  }
   add({
     kind: "text",
     emoji: "💬",
@@ -103,16 +117,50 @@ export function buildStorySlides(
       sub: "1分50字で計算しています",
     });
   }
-  add({
-    kind: "bar",
-    emoji: "⚖️",
-    caption: "おしゃべりの割合",
-    rows: [
-      { label: names.a, pct: aShare, count: sumA },
-      { label: names.b, pct: 100 - aShare, count: sumB },
-    ],
-    sub: aShare === 50 ? "ぴったり半分ずつ！" : `${aShare > 50 ? names.a : names.b}のほうが少し多めです`,
-  });
+  if (group) {
+    // グループ：よく話す人ランキング・話しかけ役・夜ふかし・よく話す組み合わせ
+    const counts = memberCountsIn(messages).slice(0, 5);
+    if (counts.length >= 2) {
+      add({ kind: "rank", emoji: "👑", caption: "よく話す人ランキング", unit: "件", items: counts.map((c) => ({ label: c.name, value: c.count })) });
+    }
+    const ms = memberStats(chat);
+    const starter = [...ms].sort((x, y) => y.starts - x.starts)[0];
+    if (starter && starter.starts > 0) {
+      add({ kind: "text", emoji: "📣", caption: "いちばんの話しかけ役", title: starter.name, sub: `${fmtInt(starter.starts)}回、会話を始めました` });
+    }
+    const owl = [...ms].sort((x, y) => y.night - x.night)[0];
+    if (owl && owl.night >= 3) {
+      add({ kind: "text", emoji: "🦉", caption: "夜ふかし王", title: owl.name, sub: `0〜4時に${fmtInt(owl.night)}件` });
+    }
+    const pair = replyPairs(chat, 1)[0];
+    if (pair) {
+      add({ kind: "text", emoji: "🤝", caption: "よく話す組み合わせ", title: `${pair.a} ⇄ ${pair.b}`, sub: `${fmtInt(pair.count)}回つづけて話しました` });
+    }
+  } else if (!isSolo(chat)) {
+    add({
+      kind: "bar",
+      emoji: "⚖️",
+      caption: "おしゃべりの割合",
+      rows: [
+        { label: names.a, pct: aShare, count: sumA },
+        { label: names.b, pct: 100 - aShare, count: sumB },
+      ],
+      sub: aShare === 50 ? "ぴったり半分ずつ！" : `${aShare > 50 ? names.a : names.b}のほうが少し多めです`,
+    });
+  }
+  // 気持ち：ポジティブな言葉・絵文字の割合
+  const mood = moodTrend(chat);
+  if (mood.totalPos + mood.totalNeg >= 20) {
+    const sc = Math.round(mood.score);
+    add({
+      kind: "text",
+      emoji: sc >= 80 ? "🥰" : sc >= 60 ? "😊" : "🫂",
+      caption: "ポジティブ度",
+      count: sc,
+      suffix: "%",
+      sub: sc >= 80 ? "うれしい言葉があふれています" : sc >= 60 ? "前向きな言葉が多めです" : "支えあってきた日々",
+    });
+  }
   add({ kind: "text", emoji: "🏆", caption: "いちばん盛り上がった日", title: fmtDateJP(peak.date), sub: `${fmtInt(peak.total)}件のやりとり` });
   const wdMax = wd.indexOf(Math.max(...wd));
   add({ kind: "text", emoji: "🗓️", caption: "いちばん話す曜日", title: `${WEEKDAY_LABELS[wdMax]}曜日`, sub: `${fmtInt(wd[wdMax])}件` });
@@ -162,20 +210,22 @@ export function buildStorySlides(
   if (topic && topic.highlights.length) {
     add({ kind: "bubbles", emoji: "🔥", caption: "いちばん盛り上がった話", topic, names });
   }
-  const ms = milestones(RAW);
-  if (ms.anniversaryYears) add({ kind: "text", emoji: "🎂", caption: "記念日", title: `${ms.anniversaryYears}周年`, sub: "おめでとう！" });
-  add({
-    kind: "text",
-    emoji: "✨",
-    caption: "次の目標",
-    title: `累計${fmtInt(ms.nextTarget)}日`,
-    sub: ms.isExact ? "ちょうど今日たどりつきました！" : `あと${Math.max(0, ms.nextTarget - ms.distinctDays)}日でたどりつきます`,
-  });
+  if (scope === "all") {
+    const ms = milestones(RAW);
+    if (ms.anniversaryYears) add({ kind: "text", emoji: "🎂", caption: "記念日", title: `${ms.anniversaryYears}周年`, sub: "おめでとう！" });
+    add({
+      kind: "text",
+      emoji: "✨",
+      caption: "次の目標",
+      title: `累計${fmtInt(ms.nextTarget)}日`,
+      sub: ms.isExact ? "ちょうど今日たどりつきました！" : `あと${Math.max(0, ms.nextTarget - ms.distinctDays)}日でたどりつきます`,
+    });
+  }
   add({
     kind: "finale",
     emoji: "🎉",
     caption: "ふり返りはここまで",
-    title: "これからもよろしく！",
+    title: scope === "month" ? "来月もよろしく！" : scope === "year" ? "来年もよろしく！" : "これからもよろしく！",
     sub: `${fmtInt(total)}件 ・ ${fmtInt(span)}日間 ・ ${title}`,
   });
   return slides;

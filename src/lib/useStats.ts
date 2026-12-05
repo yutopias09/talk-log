@@ -6,6 +6,7 @@ import {
   rangeStartDate,
   rangeSummary,
   sliceByRange,
+  sliceMessages,
   streakSegments,
   weekdayTotals,
   weeklyReport,
@@ -14,19 +15,37 @@ import {
 import type { Message, ParsedChat, RangeKey } from "./types";
 
 export type ThemeMode = "light" | "dark";
+/** 明るさの設定：ライト・ダーク・端末に合わせる */
+export type ThemePref = ThemeMode | "auto";
 
 const THEME_KEY = "talklog-theme";
 
-export function useTheme(): [ThemeMode, () => void] {
-  const [theme, setTheme] = useState<ThemeMode>(() => {
+function systemTheme(): ThemeMode {
+  return window.matchMedia?.("(prefers-color-scheme: light)").matches ? "light" : "dark";
+}
+
+export function useTheme(): [ThemeMode, () => void, ThemePref, (p: ThemePref) => void] {
+  const [pref, setPref] = useState<ThemePref>(() => {
     try {
       const saved = localStorage.getItem(THEME_KEY);
-      if (saved === "light" || saved === "dark") return saved;
+      if (saved === "light" || saved === "dark" || saved === "auto") return saved;
     } catch {
       /* ignore */
     }
-    return window.matchMedia?.("(prefers-color-scheme: light)").matches ? "light" : "dark";
+    return "auto";
   });
+  const [system, setSystem] = useState<ThemeMode>(systemTheme);
+  const theme: ThemeMode = pref === "auto" ? system : pref;
+
+  // 「端末に合わせる」のときは、端末の設定が変わったらすぐ切り替える
+  useEffect(() => {
+    if (pref !== "auto") return;
+    const mq = window.matchMedia?.("(prefers-color-scheme: light)");
+    if (!mq) return;
+    const onChange = () => setSystem(mq.matches ? "light" : "dark");
+    mq.addEventListener?.("change", onChange);
+    return () => mq.removeEventListener?.("change", onChange);
+  }, [pref]);
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -34,15 +53,18 @@ export function useTheme(): [ThemeMode, () => void] {
     document
       .querySelector('meta[name="theme-color"]')
       ?.setAttribute("content", theme === "dark" ? "#090b11" : "#f5f6fa");
+  }, [theme]);
+
+  useEffect(() => {
     try {
-      localStorage.setItem(THEME_KEY, theme);
+      localStorage.setItem(THEME_KEY, pref);
     } catch {
       /* ignore */
     }
-  }, [theme]);
+  }, [pref]);
 
-  const toggle = useCallback(() => setTheme((t) => (t === "dark" ? "light" : "dark")), []);
-  return [theme, toggle];
+  const toggle = useCallback(() => setPref(theme === "dark" ? "light" : "dark"), [theme]);
+  return [theme, toggle, pref, setPref];
 }
 
 export function useChatStats(chat: ParsedChat, rangeKey: RangeKey) {
@@ -73,7 +95,9 @@ export function useChatStats(chat: ParsedChat, rangeKey: RangeKey) {
       if (chat.messages[mid].date < startDate) lo = mid + 1;
       else hi = mid;
     }
-    return chat.messages.slice(lo);
+    // 全期間なら配列をそのまま使う（コピーしない・トーク全体の集計結果もそのまま使い回せる）。
+    // 期間でしぼるときも、同じ範囲なら同じ配列になる（ストーリーなど、ほかで同じ期間を使ったときに計算し直さない）
+    return sliceMessages(chat.messages, lo, chat.messages.length);
   }, [chat.messages, startDate]);
 
   const trend = useMemo(
@@ -110,18 +134,47 @@ export function useChatStats(chat: ParsedChat, rangeKey: RangeKey) {
   };
 }
 
-export function useStoredState<T>(key: string, initial: T): [T, (v: T) => void] {
-  const [value, setValue] = useState<T>(() => {
-    try {
-      const raw = localStorage.getItem(key);
-      return raw === null ? initial : (JSON.parse(raw) as T);
-    } catch {
-      return initial;
-    }
-  });
+/**
+ * 保存した値の形を確かめる。壊れていたり、前の版の別の形だったりしたら最初の値に戻す
+ * （normalize を渡すと、それで形を整える。渡さなければ、最初の値と同じ種類かだけ確かめる）
+ */
+function sameKind<T>(v: unknown, initial: T): v is T {
+  if (typeof initial === "number") return typeof v === "number" && Number.isFinite(v);
+  if (Array.isArray(initial)) return Array.isArray(v);
+  if (initial && typeof initial === "object") return !!v && typeof v === "object" && !Array.isArray(v);
+  return typeof v === typeof initial;
+}
+
+/** 「言葉の推移」で調べる言葉（長すぎるものは切る） */
+export const TREND_WORD_MAX = 30;
+export function normalizeTrendWord(v: unknown): string | undefined {
+  return typeof v === "string" ? v.slice(0, TREND_WORD_MAX) : undefined;
+}
+
+export function readStored<T>(key: string, initial: T, normalize?: (v: unknown) => T | undefined): T {
+  try {
+    const raw = localStorage.getItem(key);
+    if (raw === null) return initial;
+    const v: unknown = JSON.parse(raw);
+    if (normalize) return normalize(v) ?? initial;
+    return sameKind(v, initial) ? v : initial;
+  } catch {
+    return initial;
+  }
+}
+
+export function useStoredState<T>(key: string, initial: T, normalize?: (v: unknown) => T | undefined): [T, (v: T) => void] {
+  const [state, setState] = useState(() => ({ key, value: readStored(key, initial, normalize) }));
+  let current = state;
+  // 保存の名前が変わったら（別のトークになったときなど）、その名前で保存した値を読み直す
+  if (state.key !== key) {
+    current = { key, value: readStored(key, initial, normalize) };
+    setState(current);
+  }
+  const value = current.value;
   const set = useCallback(
     (v: T) => {
-      setValue(v);
+      setState({ key, value: v });
       try {
         localStorage.setItem(key, JSON.stringify(v));
       } catch {

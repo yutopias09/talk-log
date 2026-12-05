@@ -81,3 +81,74 @@ export function buildSampleChat(): string {
 
   return lines.join("\n");
 }
+
+/** グループトーク（5人）のサンプル。メンバーごとに話す量やくせを変えてある */
+export function buildGroupSampleChat(): string {
+  let seed = 20250312;
+  const rand = () => {
+    seed = (seed * 1664525 + 1013904223) % 4294967296;
+    return seed / 4294967296;
+  };
+  const pick = <T,>(arr: T[]): T => arr[Math.floor(rand() * arr.length)];
+
+  // 話す量（重み）・よく使う言葉・夜型かどうか
+  const members = [
+    { name: "はると", weight: 30, words: ["それな", "まじで草", "了解！"], night: 0.3 },
+    { name: "みなみ", weight: 26, words: ["かわいい🥹", "ありがと〜", "たのしみ✨"], night: 0.1 },
+    { name: "ゆうき", weight: 18, words: ["いいね👍", "了解です", "行けます！"], night: 0.05 },
+    { name: "さくら", weight: 15, words: ["えーすごい！", "わかる〜", "さんせい🙌"], night: 0.15 },
+    { name: "そうた", weight: 8, words: ["ねむい", "あとで見る", "おけ"], night: 0.6 },
+  ];
+  const total = members.reduce((n, m) => n + m.weight, 0);
+  const who = () => {
+    let r = rand() * total;
+    for (const m of members) {
+      r -= m.weight;
+      if (r <= 0) return m;
+    }
+    return members[0];
+  };
+  const topics = [
+    ["週末どこ行く？", "海いきたい🌊", "BBQもありじゃない？", "さんせい！", "場所おさえとくね", "神"],
+    ["旅行の日程きめよ", "8月の3連休どう？", "行ける！", "バイト調整する", "宿さがしてみる🏨", "ありがとう！"],
+    ["これ見て https://www.youtube.com/watch?v=group01", "笑った😂", "天才", "もう1回見た"],
+    ["今日のテストどうだった？", "死んだ…", "わたしもｗ", "打ち上げしよ🍜", "いく！"],
+    ["誕生日おめでとう🎉", "おめでとう！！", "おめでと〜🎂", "ありがとうみんな😭", "プレゼント渡すね🎁"],
+    ["[写真]", "かわいい！", "どこ？", "駅前のカフェ☕", "今度みんなで行こ"],
+    ["明日何時集合？", "10時駅前で", "了解！", "遅れそうなら連絡して", "はーい"],
+  ];
+
+  const weekday = ["日", "月", "火", "水", "木", "金", "土"];
+  const lines: string[] = ["[LINE] 旅行いこうの会のトーク履歴", "保存日時：2026/11/20 21:14:02", ""];
+  const start = new Date("2025-04-01T00:00:00");
+  const end = new Date("2026-11-19T00:00:00");
+  const dayCount = Math.round((end.getTime() - start.getTime()) / 86400000) + 1;
+  const pad = (n: number) => String(n).padStart(2, "0");
+
+  for (let d = 0; d < dayCount; d++) {
+    const date = new Date(start.getTime() + d * 86400000);
+    if (rand() < 0.18) continue;
+    lines.push(`${date.getFullYear()}/${pad(date.getMonth() + 1)}/${pad(date.getDate())}(${weekday[date.getDay()]})`);
+    if (d === 3) lines.push(`20:01\tそうたがグループに参加しました。`);
+    const sessions = 1 + Math.floor(rand() * 2.2);
+    for (let s = 0; s < sessions; s++) {
+      let hour = 8 + Math.floor(rand() * 15);
+      let minute = Math.floor(rand() * 50);
+      const topic = pick(topics);
+      const count = 4 + Math.floor(rand() * 10);
+      for (let i = 0; i < count; i++) {
+        const m = who();
+        // 夜型の人は、夜遅くにもぽつぽつ送る
+        const h = rand() < m.night * 0.25 ? 1 + Math.floor(rand() * 3) : hour;
+        const text = i < topic.length && rand() < 0.75 ? topic[i] : rand() < 0.2 ? "[スタンプ]" : pick(m.words);
+        lines.push(`${pad(h)}:${pad(minute)}\t${m.name}\t${text}`);
+        minute += 1 + Math.floor(rand() * 12);
+        if (minute >= 60) {
+          hour = Math.min(23, hour + 1);
+          minute %= 60;
+        }
+      }
+    }
+  }
+  return lines.join("\n");
+}

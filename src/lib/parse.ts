@@ -1,4 +1,5 @@
-import type { DayStat, HourlyDay, Message, MsgType, ParsedChat } from "./types";
+import type { ChatExtra, ChatSource, DayStat, HourlyDay, Message, MsgType, ParsedChat } from "./types";
+import { daysInMonth, MAX_YEAR, MIN_YEAR } from "./convert";
 
 const DATE_RE = /^(\d{4})\/(\d{2})\/(\d{2})\(.\)\s*$/;
 const MSG_RE = /^(\d{2}):(\d{2})\t([^\t]+)\t(.*)$/;
@@ -150,6 +151,16 @@ function createAccumulator(): Accumulator {
   };
 
   const setDate = (m: RegExpExecArray) => {
+    // ありえない日付（13月・2月30日など）や極端な年の見出しは、日付として使わない
+    // （次の正しい日付が出てくるまでの行は数えない。別の日に混ざるよりよいため）
+    const y = +m[1];
+    const mo = +m[2];
+    const d = +m[3];
+    if (!(y >= MIN_YEAR && y <= MAX_YEAR && mo >= 1 && mo <= 12 && d >= 1 && d <= daysInMonth(y, mo))) {
+      currentDate = null;
+      currentDay = null;
+      return;
+    }
     currentDate = `${m[1]}-${m[2]}-${m[3]}`;
     currentDay = perDay.get(currentDate) || null;
     dayOffset = dayMs(currentDate) / 6e4;
@@ -159,9 +170,20 @@ function createAccumulator(): Accumulator {
     const dates = [...perDay.keys()].sort();
     if (dates.length === 0) return null;
 
-    const ranked = [...perSender.entries()].sort((x, y) => y[1] - x[1]).map(([name]) => name);
-    const nameA = ranked[0] || "A";
-    const nameB = ranked[1] || "B";
+    // ふつうの書き出しは古い順。行が入れ替わっていたり、別のファイルをつなげてあったりして
+    // 順番が前後しているときだけ、日時の順に並べ直す（同じ時刻どうしは元の順のまま）
+    for (let i = 1; i < messages.length; i++) {
+      if (messages[i].t < messages[i - 1].t) {
+        messages.sort((x, y) => x.t - y.t);
+        break;
+      }
+    }
+
+    const members = [...perSender.entries()]
+      .sort((x, y) => y[1] - x[1])
+      .map(([name, count]) => ({ name, count }));
+    const nameA = members[0]?.name || "A";
+    const nameB = members[1]?.name || "B";
 
     const RAW: DayStat[] = dates.map((date) => {
       const d = perDay.get(date)!;
@@ -182,6 +204,7 @@ function createAccumulator(): Accumulator {
       RAW,
       HOURLY_BY_DAY,
       names: { a: nameA, b: nameB },
+      members,
       chatTitle,
       messageCount: RAW.reduce((sum, d) => sum + d.total, 0),
       messages,
@@ -203,15 +226,53 @@ function createAccumulator(): Accumulator {
 
 function titleFromText(text: string): string | null {
   const firstLine = text.split(/\r\n|\r|\n/, 1)[0] || "";
-  const m = /^\[LINE\]\s*(.+?)とのトーク履歴/.exec(firstLine.replace(/﻿/g, ""));
+  const line = firstLine.replace(/﻿/g, "");
+  // Discord・Instagram から読み込んだものは「[Discord] 名前のトーク履歴」（名前の最後の「と」もそのまま残す）
+  const other = /^\[(?:Discord|Instagram|Messenger|X|Telegram|WhatsApp)\]\s*(.+)のトーク履歴\s*$/.exec(line);
+  if (other) return other[1].trim();
+  // 2人のトークは「〇〇とのトーク履歴」、グループは「グループ名のトーク履歴」
+  const m = /^\[LINE\]\s*(.+?)と?のトーク履歴/.exec(line);
   return m ? m[1].trim() : null;
+}
+
+/** ヘッダーの「※分析データ:」の行（会話ごとの件数・リアクション）を読む */
+function extraFromText(text: string): ChatExtra | undefined {
+  const head = text.slice(0, 1000);
+  const at = head.indexOf("\n※分析データ:");
+  if (at < 0) return undefined;
+  const start = at + "\n※分析データ:".length;
+  let end = text.indexOf("\n", start);
+  if (end < 0) end = text.length;
+  try {
+    return JSON.parse(text.slice(start, end)) as ChatExtra;
+  } catch {
+    return undefined;
+  }
+}
+
+/** 先頭の数行から、どこのトークか（LINE / Discord / Instagram）と、自分の発言だけかを読む */
+function sourceFromText(text: string): { source: ChatSource; ownOnly: boolean } {
+  const head = text.slice(0, 400).replace(/﻿/g, "");
+  const tag = /^\[(Instagram|Messenger|X|Telegram|WhatsApp)\]/.exec(head);
+  if (tag) return { source: tag[1].toLowerCase() as ChatSource, ownOnly: false };
+  const discord = head.startsWith("[Discord]");
+  return { source: discord ? "discord" : "line", ownOnly: discord && head.includes("自分が送ったメッセージだけ") };
 }
 
 /**
  * Standard LINE export: tab separated, dates like `2025/12/06(土)`.
  * Uses the fast single-pass path when the text has consistent line endings.
  */
-function parseStandard(text: string, acc: Accumulator): ParsedChat | null {
+/** 何行ごとに時間を確かめるか（確かめるのにも時間がかかるので、ときどきだけ） */
+const SLICE_LINES = 2048;
+
+/**
+ * 読み込みの本体。途中で yield して画面に処理を返せるように generator にしてある。
+ * budgetMs を超えたら一度止まる（Infinity なら最後まで止まらずに読む）
+ */
+function* parseStandardSteps(text: string, acc: Accumulator, budgetMs: number): Generator<void, ParsedChat | null> {
+  let sliceStart = performance.now();
+  let counter = 0;
   const hasLoneCR = /\r/.test(text) && !/\r\n/.test(text);
   const simple =
     !hasLoneCR &&
@@ -225,6 +286,13 @@ function parseStandard(text: string, acc: Accumulator): ParsedChat | null {
     let pos = 0;
 
     while (pos <= total) {
+      if (++counter === SLICE_LINES) {
+        counter = 0;
+        if (performance.now() - sliceStart > budgetMs) {
+          yield;
+          sliceStart = performance.now();
+        }
+      }
       const start = pos;
       let end = text.indexOf("\n", pos);
       if (end < 0) end = total;
@@ -252,8 +320,11 @@ function parseStandard(text: string, acc: Accumulator): ParsedChat | null {
           h2 < 0 || h2 > 9 ||
           m1 < 0 || m1 > 9 ||
           m2 < 0 || m2 > 9 ||
-          text.charCodeAt(start + 5) !== 9
+          text.charCodeAt(start + 5) !== 9 ||
+          h1 * 10 + h2 > 23 ||
+          m1 * 10 + m2 > 59
         ) {
+          // ありえない時刻（25:61 など）の行は、メッセージとして数えない
           continue;
         }
         if (tabHint < start + 6) {
@@ -290,6 +361,13 @@ function parseStandard(text: string, acc: Accumulator): ParsedChat | null {
   } else {
     const lines = text.split(/\r\n|\r|\n/);
     for (let i = 0; i < lines.length; i++) {
+      if (++counter === SLICE_LINES) {
+        counter = 0;
+        if (performance.now() - sliceStart > budgetMs) {
+          yield;
+          sliceStart = performance.now();
+        }
+      }
       const line = lines[i].trimEnd();
       if (line.length === 0) continue;
       if (line.charCodeAt(2) !== 58) {
@@ -299,12 +377,21 @@ function parseStandard(text: string, acc: Accumulator): ParsedChat | null {
       }
       const mm = MSG_RE.exec(line);
       if (mm && acc.currentDate !== null) {
-        acc.push(`${mm[1]}:${mm[2]}`, parseInt(mm[1], 10), parseInt(mm[2], 10), mm[3], mm[4]);
+        const h = parseInt(mm[1], 10);
+        const mi = parseInt(mm[2], 10);
+        if (h <= 23 && mi <= 59) acc.push(`${mm[1]}:${mm[2]}`, h, mi, mm[3], mm[4]);
       }
     }
   }
 
   return acc.build(titleFromText(text));
+}
+
+function parseStandard(text: string, acc: Accumulator): ParsedChat | null {
+  const steps = parseStandardSteps(text, acc, Infinity);
+  let r = steps.next();
+  while (!r.done) r = steps.next();
+  return r.value;
 }
 
 function to24Hour(period: string | undefined, hourText: string, minuteText: string) {
@@ -384,6 +471,45 @@ export function parseLineChat(input: string): ParsedChat | null {
   const standard = parseStandard(text, createAccumulator());
   // Prefer the canonical tab parser when it found messages; the loose parser is
   // only needed for the 12-hour and space-separated variants.
-  if (standard) return standard;
-  return parseLoose(text, createAccumulator());
+  return finish(text, standard || parseLoose(text, createAccumulator()));
+}
+
+/** 画面にいったん処理を返す（スクロールやタップを先に処理してもらう） */
+function yieldToMain(): Promise<void> {
+  const sched = (globalThis as { scheduler?: { yield?: () => Promise<void> } }).scheduler;
+  if (sched?.yield) return sched.yield();
+  return new Promise((resolve) => {
+    const ch = new MessageChannel();
+    ch.port1.onmessage = () => resolve();
+    ch.port2.postMessage(0);
+  });
+}
+
+/**
+ * parseLineChat と同じ結果を、少しずつ（約40msごとに画面へ処理を返しながら）読む。
+ * 大きなトークでも、読み込み中に画面が長く固まらない（区切りを細かくしすぎると、かえって遅くなる）
+ */
+export async function parseLineChatAsync(input: string): Promise<ParsedChat | null> {
+  const text = normalizeSource(input);
+  const steps = parseStandardSteps(text, createAccumulator(), 40);
+  let r = steps.next();
+  while (!r.done) {
+    await yieldToMain();
+    r = steps.next();
+  }
+  return finish(text, r.value || parseLoose(text, createAccumulator()));
+}
+
+function finish(text: string, chat: ParsedChat | null): ParsedChat | null {
+  if (!chat) return null;
+  const { source, ownOnly } = sourceFromText(text);
+  if (source === "line") return chat;
+  // Discord の公式データは自分の発言だけなので、相手は「相手」として表示する
+  return {
+    ...chat,
+    source,
+    ownOnly,
+    extra: extraFromText(text),
+    names: ownOnly && chat.members.length < 2 ? { a: chat.names.a, b: "相手" } : chat.names,
+  };
 }

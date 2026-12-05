@@ -1,4 +1,5 @@
 import { addDays, dayMs, minutesSinceEpoch, weekdayOf } from "./parse";
+import { memoOn, memoHas } from "./memo";
 import type {
   DayStat,
   DayStatDelta,
@@ -122,51 +123,228 @@ function getSegmenter(): WordSegmenter | null {
   return segmenter;
 }
 
+// 漢字＋ひらがなのかたまりを、ブラウザの日本語の単語分割で分けた結果を覚えておく。
+// 「ありがとう」「おやすみ」のように同じかたまりは何度も出てくるので、2回目からは一瞬で済む。
+const runCache = new Map<string, string[]>();
+const RUN_CACHE_MAX = 400_000;
+
+function rememberRun(run: string, words: string[]) {
+  if (runCache.size >= RUN_CACHE_MAX) runCache.clear();
+  runCache.set(run, words);
+}
+
+/** ブラウザの単語分割で分けたかたまりを、数える言葉の候補にする */
+function collectSegments(parts: Iterable<{ segment: string; isWordLike?: boolean }>, out: string[]) {
+  // 漢字のすぐ後ろで切れたひらがな（「会|いたい」の「いたい」など送りがな・活用の切れ端）は数えない
+  let prevEndsKanji = false;
+  for (const p of parts) {
+    const w = p.segment;
+    let allHira = true;
+    for (let i = 0; i < w.length; i++) {
+      const c = w.charCodeAt(i);
+      if (!((c >= 0x3041 && c <= 0x3096) || c === 0x30fc)) {
+        allHira = false;
+        break;
+      }
+    }
+    const last = w.charCodeAt(w.length - 1);
+    if (p.isWordLike !== false && !(allHira && prevEndsKanji)) out.push(w);
+    prevEndsKanji = (last >= 0x4e00 && last <= 0x9fff) || last === 0x3005;
+  }
+}
+
+function segmentRun(run: string, seg: WordSegmenter): string[] {
+  let words = runCache.get(run);
+  if (words === undefined) {
+    words = [];
+    collectSegments(seg.segment(run), words);
+    rememberRun(run, words);
+  }
+  return words;
+}
+
+/** そのかたまりを、ブラウザの単語分割に通す必要があるか（カタカナ・英数字・2文字以下はそのまま1語） */
+function needsSegment(run: string): boolean {
+  if (run.length <= 2) return false;
+  const c = run.charCodeAt(0);
+  if (c >= 0x30a1 && c <= 0x30fc) return false;
+  if ((c >= 0x61 && c <= 0x7a) || (c >= 0x30 && c <= 0x39)) return false;
+  return true;
+}
+
+/**
+ * まだ分けていないかたまりを、改行でつないでまとめて単語分割する（1つずつ分けるより速い）。
+ * 改行の前後は必ず区切られるので、1つずつ分けたときと同じ結果になる。
+ */
+function prepareRuns(runs: string[]) {
+  const seg = getSegmenter();
+  if (!seg) return;
+  const todo: string[] = [];
+  const seen = new Set<string>();
+  for (const r of runs) {
+    if (runCache.has(r) || seen.has(r)) continue;
+    seen.add(r);
+    todo.push(r);
+  }
+  let i = 0;
+  while (i < todo.length) {
+    let j = i;
+    let len = 0;
+    while (j < todo.length && len < 16000) {
+      len += todo[j].length + 1;
+      j++;
+    }
+    const results: string[][] = [];
+    let cur: { segment: string; isWordLike?: boolean }[] = [];
+    for (const p of seg.segment(todo.slice(i, j).join("\n"))) {
+      if (p.segment === "\n") {
+        const words: string[] = [];
+        collectSegments(cur, words);
+        results.push(words);
+        cur = [];
+      } else {
+        cur.push({ segment: p.segment, isWordLike: p.isWordLike });
+      }
+    }
+    const words: string[] = [];
+    collectSegments(cur, words);
+    results.push(words);
+    // 念のため、数が合わないときは覚えずに1つずつ分ける方に任せる
+    if (results.length === j - i) {
+      for (let k = i; k < j; k++) rememberRun(todo[k], results[k - i]);
+    }
+    i = j;
+  }
+}
+
+/** 本文を、文字の種類ごとのかたまりに分ける */
+function runsOf(text: string): string[] | null {
+  return text.normalize("NFKC").toLowerCase().match(SCRIPT_RUN_RE);
+}
+
+// 集計用に整えた本文（URL・通話の行を除き、全角半角と大文字小文字をそろえたもの）。
+// 言葉の下ごしらえのついでに覚えておき、「言葉の推移」でもそのまま使う（整え直さなくてよいので速い）
+const normTexts = new Map<string, string>();
+const NORM_CACHE_MAX = 300_000;
+
+export function countingText(content: string): string {
+  let s = normTexts.get(content);
+  if (s === undefined) {
+    const t = textForCounting(content);
+    s = t ? t.normalize("NFKC").toLowerCase() : "";
+    // 整えても変わらないときは元の文字列をそのまま持つ（メモリを増やさない）
+    if (s === content) s = content;
+    if (normTexts.size >= NORM_CACHE_MAX) normTexts.clear();
+    normTexts.set(content, s);
+  }
+  return s;
+}
+
+const REPEAT_RE = /^(.{2,}?)\1+$/u;
+
+function wordsOfRuns(runs: string[] | null): string[] {
+  const out: string[] = [];
+  if (!runs) return out;
+  const seg = getSegmenter();
+  for (const run of runs) {
+    if (!seg || !needsSegment(run)) out.push(run);
+    else for (const w of segmentRun(run, seg)) out.push(w);
+  }
+  // 「ロリロリ」のような繰り返しは1語（「ロリ」）として数える
+  for (let i = 0; i < out.length; i++) {
+    if (out[i].length < 4) continue;
+    const m = REPEAT_RE.exec(out[i]);
+    if (m) out[i] = m[1];
+  }
+  return out;
+}
+
 /**
  * 1つのメッセージを言葉に分ける。
  * カタカナ・英数字はかたまりのまま1語（辞書にない「ロリ」なども正しく1語になる）、
  * 漢字とひらがなのかたまりは、ブラウザの日本語の単語分割でさらに分ける。
  */
 export function tokenize(text: string): string[] {
-  const out: string[] = [];
-  const norm = text.normalize("NFKC").toLowerCase();
-  const runs = norm.match(SCRIPT_RUN_RE);
-  if (!runs) return out;
-  const seg = getSegmenter();
-  for (const run of runs) {
-    const c = run.charCodeAt(0);
-    const isKana = c >= 0x30a1 && c <= 0x30fc;
-    const isLatin = (c >= 0x61 && c <= 0x7a) || (c >= 0x30 && c <= 0x39);
-    if (isKana || isLatin || !seg || run.length <= 2) {
-      out.push(run);
-    } else {
-      // 漢字とひらがなのかたまりは、ブラウザの日本語の単語分割で分ける（「好き」「最高」など）。
-      // 漢字のすぐ後ろで切れたひらがな（「会|いたい」の「いたい」など送りがな・活用の切れ端）は数えない
-      let prevEndsKanji = false;
-      for (const p of seg.segment(run)) {
-        const w = p.segment;
-        const last = w.charCodeAt(w.length - 1);
-        const allHira = /^[ぁ-ゖー]+$/.test(w);
-        if (p.isWordLike !== false && !(allHira && prevEndsKanji)) out.push(w);
-        prevEndsKanji = (last >= 0x4e00 && last <= 0x9fff) || last === 0x3005;
-      }
-    }
-  }
-  // 「ロリロリ」のような繰り返しは1語（「ロリ」）として数える
-  for (let i = 0; i < out.length; i++) {
-    const m = /^(.{2,}?)\1+$/u.exec(out[i]);
-    if (m) out[i] = m[1];
-  }
+  return wordsOfRuns(runsOf(text));
+}
+
+// メッセージごとの「数える言葉」を覚えておく（ランキングや口ぐせで何度使っても、分けるのは1回だけ）。
+// 「おはよう！」のように同じ文面のメッセージは、文面ごとに1回だけ分ける
+const wordCache = new WeakMap<Message, string[]>();
+const textWords = new Map<string, string[]>();
+const TEXT_CACHE_MAX = 300_000;
+const NO_WORDS: string[] = [];
+
+function wordsOfText(content: string, runs: string[] | null): string[] {
+  const words = wordsOfRuns(runs).filter(isCountableWord);
+  const out = words.length ? words : NO_WORDS;
+  if (textWords.size >= TEXT_CACHE_MAX) textWords.clear();
+  textWords.set(content, out);
   return out;
 }
 
+/** メッセージの中の、数える言葉（あいづち・URL・通話の行などを除いたもの） */
+export function countableWords(m: Message): string[] {
+  let w = wordCache.get(m);
+  if (w === undefined) {
+    if (m.type !== "text") w = NO_WORDS;
+    else w = textWords.get(m.content) ?? wordsOfText(m.content, countingText(m.content).match(SCRIPT_RUN_RE));
+    wordCache.set(m, w);
+  }
+  return w;
+}
+
+/** messages[from, to) の言葉を、まとめて分けて覚えておく（すでに覚えているものは飛ばす） */
+export function prepareWords(messages: Message[], from = 0, to = messages.length): void {
+  let waiting: Message[] | null = null;
+  let texts: Map<string, string[] | null> | null = null;
+  let toSegment: string[] | null = null;
+  for (let i = from; i < to; i++) {
+    const m = messages[i];
+    if (wordCache.has(m)) continue;
+    if (m.type !== "text") {
+      wordCache.set(m, NO_WORDS);
+      continue;
+    }
+    const known = textWords.get(m.content);
+    if (known) {
+      wordCache.set(m, known);
+      continue;
+    }
+    if (!waiting) {
+      waiting = [];
+      texts = new Map();
+      toSegment = [];
+    }
+    waiting.push(m);
+    if (!texts!.has(m.content)) {
+      const runs = countingText(m.content).match(SCRIPT_RUN_RE);
+      texts!.set(m.content, runs);
+      if (runs) for (const r of runs) if (needsSegment(r) && !runCache.has(r)) toSegment!.push(r);
+    }
+  }
+  if (!waiting) return;
+  prepareRuns(toSegment!);
+  for (const [content, runs] of texts!) wordsOfText(content, runs);
+  for (const m of waiting) wordCache.set(m, textWords.get(m.content) ?? NO_WORDS);
+}
+
+// 同じ言葉は何度も出てくるので、数えるかどうかの判定も覚えておく
+const countableCache = new Map<string, boolean>();
+
 export function isCountableWord(w: string): boolean {
-  if (Array.from(w).length < 2) return false;
-  if (STOP_WORDS.has(w)) return false;
-  if (/^[0-9]+$/.test(w)) return false;
-  if (/^(.)\1+$/u.test(w)) return false; // 「ーー」「ww」など同じ文字の繰り返し
-  if (/^ー/.test(w)) return false;
-  return true;
+  let ok = countableCache.get(w);
+  if (ok === undefined) {
+    ok =
+      Array.from(w).length >= 2 &&
+      !STOP_WORDS.has(w) &&
+      !/^[0-9]+$/.test(w) &&
+      !/^(.)\1+$/u.test(w) && // 「ーー」「ww」など同じ文字の繰り返し
+      !/^ー/.test(w);
+    if (countableCache.size > 200_000) countableCache.clear();
+    countableCache.set(w, ok);
+  }
+  return ok;
 }
 
 export function rangeStartDate(RAW: DayStat[], key: RangeKey): string {
@@ -237,7 +415,7 @@ export function weekdayTotals(sliced: DayStat[]): number[] {
   return totals;
 }
 
-export function weekdayHourMatrix(messages: Message[]): number[][] {
+function weekdayHourMatrixRaw(messages: Message[]): number[][] {
   const m = Array.from({ length: 7 }, () => new Array(24).fill(0));
   for (const msg of messages) {
     const h = hourOf(msg);
@@ -255,7 +433,7 @@ export interface LifestyleResult {
   detail: string;
 }
 
-export function lifestyle(messages: Message[], names: Names): { a: LifestyleResult; b: LifestyleResult } {
+function lifestyleRaw(messages: Message[], names: Names): { a: LifestyleResult; b: LifestyleResult } {
   const acc = {
     a: { hours: new Array(24).fill(0), weekday: new Array(7).fill(0) },
     b: { hours: new Array(24).fill(0), weekday: new Array(7).fill(0) },
@@ -308,7 +486,7 @@ export interface ReplyStats {
   totalReplies: number;
 }
 
-export function replyStats(messages: Message[], names: Names): ReplyStats {
+function replyStatsRaw(messages: Message[], names: Names): ReplyStats {
   const buckets: ReplyBucket[] = [
     { label: "1分未満", max: 1, count: 0 },
     { label: "1〜5分", max: 5, count: 0 },
@@ -334,36 +512,169 @@ export function replyStats(messages: Message[], names: Names): ReplyStats {
   return { buckets, avgA: avg(a), avgB: avg(b), totalReplies: a.length + b.length };
 }
 
+/** 言葉ごとの回数（全体と、送った人ごと）。ランキング・口ぐせ・人ごとの言葉で使い回す */
+export interface WordCounts {
+  /** 全員ぶん（最初に出てきた順） */
+  total: Map<string, number>;
+  /** 送った人ごと（その人が最初に使った順） */
+  bySender: Map<string, Map<string, number>>;
+  /** 送った人ごとの言葉の総数 */
+  words: Map<string, number>;
+}
+
+/** 言葉を順に数えていく入れもの（下ごしらえと同時に少しずつ数えられる） */
+export function createWordCounter() {
+  const c: WordCounts = { total: new Map(), bySender: new Map(), words: new Map() };
+  let lastSender: string | null = null;
+  let mine: Map<string, number> | null = null;
+  return {
+    /** messages[from, to) を数える（言葉の下ごしらえが済んでいる範囲で呼ぶ） */
+    add(messages: Message[], from = 0, to = messages.length) {
+      const total = c.total;
+      for (let i = from; i < to; i++) {
+        const m = messages[i];
+        const ws = countableWords(m);
+        if (!ws.length) continue;
+        if (m.sender !== lastSender || !mine) {
+          lastSender = m.sender;
+          mine = c.bySender.get(m.sender) ?? null;
+          if (!mine) {
+            mine = new Map();
+            c.bySender.set(m.sender, mine);
+          }
+        }
+        for (const w of ws) {
+          total.set(w, (total.get(w) || 0) + 1);
+          mine.set(w, (mine.get(w) || 0) + 1);
+        }
+        c.words.set(m.sender, (c.words.get(m.sender) || 0) + ws.length);
+      }
+    },
+    result: () => c,
+  };
+}
+
+export function wordCounts(messages: Message[]): WordCounts {
+  return memoOn(messages, "wordCounts", () => {
+    prepareWords(messages);
+    const counter = createWordCounter();
+    counter.add(messages);
+    return counter.result();
+  });
+}
+
+/** 裏で数え終えた結果を、このメッセージの配列の結果として覚えておく */
+export function rememberWordCounts(messages: Message[], counts: WordCounts): void {
+  memoOn(messages, "wordCounts", () => counts);
+}
+
+const EMPTY_COUNTS = new Map<string, number>();
+
+// 期間でしぼったメッセージの配列は、同じ範囲なら毎回同じ配列を返す。
+// 集計の結果は配列ごとに覚えているので、ほかの画面やストーリーで同じ期間を使ったときに計算し直さずに済む
+const sliceCache = new WeakMap<Message[], Map<string, Message[]>>();
+const SLICE_KEEP = 12;
+
+/** messages[start, end) を取り出す。全部なら元の配列そのもの */
+export function sliceMessages(messages: Message[], start: number, end: number): Message[] {
+  start = Math.max(0, start);
+  end = Math.min(messages.length, end);
+  if (start === 0 && end === messages.length) return messages;
+  let cache = sliceCache.get(messages);
+  if (!cache) {
+    cache = new Map();
+    sliceCache.set(messages, cache);
+  }
+  const key = `${start}:${end}`;
+  let out = cache.get(key);
+  if (out) {
+    // 最近使ったものとして後ろへ
+    cache.delete(key);
+  } else {
+    out = messages.slice(start, end);
+    // 覚えておくのは最近の数個だけ（比べる期間をいろいろ変えても、メモリが増え続けないように）
+    if (cache.size >= SLICE_KEEP) cache.delete(cache.keys().next().value as string);
+  }
+  cache.set(key, out);
+  return out;
+}
+
+/** メッセージごとの集計用の本文（countingText）を、配列と同じ順に並べたもの（文字以外のメッセージは空） */
+export function countingTexts(messages: Message[]): string[] {
+  return memoOn(messages, "countingTexts", () => {
+    const out = new Array<string>(messages.length);
+    for (let i = 0; i < messages.length; i++) out[i] = messages[i].type === "text" ? countingText(messages[i].content) : "";
+    return out;
+  });
+}
+
+/** 裏で並べ終えた集計用の本文を、このメッセージの配列の結果として覚えておく */
+export function rememberCountingTexts(messages: Message[], texts: string[]): void {
+  memoOn(messages, "countingTexts", () => texts);
+}
+
+/** 回数の多い順に limit 個（同じ回数なら先に出てきた順。全部並べ替えるより速い） */
+export function topCounts(counts: Map<string, number>, limit: number): [string, number][] {
+  const top: [string, number][] = [];
+  if (limit <= 0) return top;
+  for (const e of counts) {
+    if (top.length >= limit && e[1] <= top[top.length - 1][1]) continue;
+    let i = top.length;
+    while (i > 0 && top[i - 1][1] < e[1]) i--;
+    top.splice(i, 0, e);
+    if (top.length > limit) top.pop();
+  }
+  return top;
+}
+
 export function wordRanking(messages: Message[], limit = 12): { word: string; count: number }[] {
-  const counts = new Map<string, number>();
-  for (const m of messages) {
-    if (m.type !== "text") continue;
-    for (const w of tokenize(textForCounting(m.content))) {
-      if (!isCountableWord(w)) continue;
-      counts.set(w, (counts.get(w) || 0) + 1);
+  return memoOn(messages, `wordRanking:${limit}`, () => topCounts(wordCounts(messages).total, limit).map(([word, count]) => ({ word, count })));
+}
+
+// 絵文字になりうる文字（これを1つも含まないメッセージは、絵文字を探さずに飛ばす。日本語の文はほとんどこれ）
+const EMOJI_HINT = /[\u00A9\u00AE\u203C\u2049\u2122\u2139\u2194-\u2199\u21A9\u21AA\u231A-\u23FF\u24C2\u25AA-\u27BF\u2934\u2935\u2B05-\u2B55\u3030\u303D\u3297\u3299\uD83C-\uD83F]/;
+
+/** 絵文字ごとの回数と、月ごとの絵文字の数（ランキングと推移で1回の数え結果を使い回す） */
+// メッセージごとの絵文字（一度探したら覚えておく。年ごと・期間ごとに数え直すときに、探し直さずに済む）。
+// 絵文字になりうる文字を含まないメッセージは、覚えずにすぐ飛ばす（そのほうが速く、メモリも使わない）
+const emojiCache = new WeakMap<Message, RegExpMatchArray | null>();
+
+/** このメッセージの絵文字（なければ null） */
+export function emojisOf(m: Message): RegExpMatchArray | null {
+  if (m.type !== "text" || !EMOJI_HINT.test(m.content)) return null;
+  let found = emojiCache.get(m);
+  if (found === undefined) {
+    found = textForCounting(m.content).match(EMOJI_RE);
+    emojiCache.set(m, found);
+  }
+  return found;
+}
+
+function emojiCounts(messages: Message[]): { counts: Map<string, number>; byMonth: Map<string, number> } {
+  return memoOn(messages, "emojiCounts", () => {
+    const counts = new Map<string, number>();
+    const byMonth = new Map<string, number>();
+    let lastDate = "";
+    let ym = "";
+    for (const m of messages) {
+      const found = emojisOf(m);
+      if (!found) continue;
+      for (const e of found) counts.set(e, (counts.get(e) || 0) + 1);
+      if (m.date !== lastDate) {
+        lastDate = m.date;
+        ym = m.date.slice(0, 7);
+      }
+      byMonth.set(ym, (byMonth.get(ym) || 0) + found.length);
     }
-  }
-  return [...counts.entries()]
-    .sort((x, y) => y[1] - x[1])
-    .slice(0, limit)
-    .map(([word, count]) => ({ word, count }));
+    return { counts, byMonth };
+  });
 }
 
-export function emojiRanking(messages: Message[], limit = 12): { emoji: string; count: number }[] {
-  const counts = new Map<string, number>();
-  for (const m of messages) {
-    if (m.type !== "text") continue;
-    const found = textForCounting(m.content).match(EMOJI_RE);
-    if (!found) continue;
-    for (const e of found) counts.set(e, (counts.get(e) || 0) + 1);
-  }
-  return [...counts.entries()]
-    .sort((x, y) => y[1] - x[1])
-    .slice(0, limit)
-    .map(([emoji, count]) => ({ emoji, count }));
+function emojiRankingRaw(messages: Message[], limit = 12): { emoji: string; count: number }[] {
+  return topCounts(emojiCounts(messages).counts, limit).map(([emoji, count]) => ({ emoji, count }));
 }
 
-export function topicCounts(messages: Message[]) {
+function topicCountsRaw(messages: Message[]) {
   const counts: Record<string, number> = Object.fromEntries(TOPIC_DEFS.map((t) => [t.key, 0]));
   let total = 0;
   for (const m of messages) {
@@ -386,7 +697,7 @@ export function topicCounts(messages: Message[]) {
 export type TypeKey = "text" | "stamp" | "photo" | "video" | "file" | "other";
 export type TypeCounts = Record<"a" | "b", Record<TypeKey, number>>;
 
-export function typeCounts(messages: Message[], names: Names): TypeCounts {
+function typeCountsRaw(messages: Message[], names: Names): TypeCounts {
   const empty = (): Record<TypeKey, number> => ({ text: 0, stamp: 0, photo: 0, video: 0, file: 0, other: 0 });
   const out: TypeCounts = { a: empty(), b: empty() };
   for (const m of messages) {
@@ -396,16 +707,8 @@ export function typeCounts(messages: Message[], names: Names): TypeCounts {
   return out;
 }
 
-export function emojiTrend(messages: Message[]): { ym: string; label: string; count: number }[] {
-  const map = new Map<string, number>();
-  for (const m of messages) {
-    if (m.type !== "text") continue;
-    const found = textForCounting(m.content).match(EMOJI_RE);
-    if (!found) continue;
-    const ym = m.date.slice(0, 7);
-    map.set(ym, (map.get(ym) || 0) + found.length);
-  }
-  return [...map.entries()]
+function emojiTrendRaw(messages: Message[]): { ym: string; label: string; count: number }[] {
+  return [...emojiCounts(messages).byMonth.entries()]
     .sort((x, y) => (x[0] < y[0] ? -1 : 1))
     .map(([ym, count]) => ({ ym, label: `${parseInt(ym.split("-")[1])}月`, count }));
 }
@@ -420,7 +723,7 @@ export interface MonthlyStat {
   topDay: DayStat;
 }
 
-export function monthlyStats(RAW: DayStat[]): MonthlyStat[] {
+function monthlyStatsRaw(RAW: DayStat[]): MonthlyStat[] {
   const map = new Map<string, MonthlyStat>();
   for (const d of RAW) {
     const ym = d.date.slice(0, 7);
@@ -445,7 +748,7 @@ export interface CalendarDay {
   weekday: number;
 }
 
-export function calendarDays(RAW: DayStat[]): CalendarDay[] {
+function calendarDaysRaw(RAW: DayStat[]): CalendarDay[] {
   const map = Object.fromEntries(RAW.map((d) => [d.date, d.total]));
   const start = new Date(`${RAW[0].date}T00:00:00`);
   const end = new Date(`${RAW[RAW.length - 1].date}T00:00:00`);
@@ -520,7 +823,7 @@ function hypeScore(m: Message): number {
 }
 
 /** Finds the liveliest back-and-forth burst on or after `fromDate`. */
-export function hotConversation(messages: Message[], fromDate: string): HotConversation | null {
+function hotConversationRaw(messages: Message[], fromDate: string): HotConversation | null {
   let lo = 0;
   let hi = messages.length;
   while (lo < hi) {
@@ -541,14 +844,26 @@ export function hotConversation(messages: Message[], fromDate: string): HotConve
     }
   }
   const candidates: { burst: typeof bursts[number]; n: number; base: number; ub: number }[] = [];
+  // 人ごとの数は、同じ Map を使い回して数え、いちばん多い2人だけを1回なめて探す（並べ替えない）
+  const bySender = new Map<string, number>();
   for (const b of bursts) {
     const n = b.i1 - b.i0 + 1;
     if (n < 6) continue;
-    const bySender: Record<string, number> = {};
-    for (let i = b.i0; i <= b.i1; i++) bySender[messages[i].sender] = (bySender[messages[i].sender] || 0) + 1;
-    const sorted = Object.values(bySender).sort((x, y) => y - x);
-    if (sorted.length < 2) continue;
-    const ratio = sorted[1] / sorted[0];
+    bySender.clear();
+    for (let i = b.i0; i <= b.i1; i++) {
+      const s = messages[i].sender;
+      bySender.set(s, (bySender.get(s) || 0) + 1);
+    }
+    if (bySender.size < 2) continue;
+    let top1 = 0;
+    let top2 = 0;
+    for (const v of bySender.values()) {
+      if (v > top1) {
+        top2 = top1;
+        top1 = v;
+      } else if (v > top2) top2 = v;
+    }
+    const ratio = top2 / top1;
     const dur = Math.max(1, b.lastT - b.startT);
     const base = n * (0.5 + ratio) + Math.min(dur, 120) * 0.05;
     candidates.push({ burst: b, n, base, ub: base + 6 * n });
@@ -650,4 +965,72 @@ export function hourSegmentTotals(hours: number[]) {
     const count = seg.hours.reduce<number>((s, h) => s + hours[h], 0);
     return { ...seg, count, pct: total === 0 ? 0 : Math.round((count / total) * 100) };
   });
+}
+
+
+// ---- 同じ配列への同じ集計は使い回す（画面を行き来しても計算し直さない） ----
+
+export function weekdayHourMatrix(messages: Message[]): ReturnType<typeof weekdayHourMatrixRaw> {
+  return memoOn(messages, "weekdayHourMatrix", () => weekdayHourMatrixRaw(messages));
+}
+
+export function lifestyle(messages: Message[], names: Names): ReturnType<typeof lifestyleRaw> {
+  return memoOn(messages, `lifestyle:${names.a}\u0000${names.b}`, () => lifestyleRaw(messages, names));
+}
+
+export function replyStats(messages: Message[], names: Names): ReturnType<typeof replyStatsRaw> {
+  return memoOn(messages, `replyStats:${names.a}\u0000${names.b}`, () => replyStatsRaw(messages, names));
+}
+
+export function emojiRanking(messages: Message[], limit = 12): ReturnType<typeof emojiRankingRaw> {
+  return memoOn(messages, `emojiRanking:${limit}`, () => emojiRankingRaw(messages, limit));
+}
+
+export function topicCounts(messages: Message[]): ReturnType<typeof topicCountsRaw> {
+  return memoOn(messages, "topicCounts", () => topicCountsRaw(messages));
+}
+
+export function typeCounts(messages: Message[], names: Names): ReturnType<typeof typeCountsRaw> {
+  return memoOn(messages, `typeCounts:${names.a}\u0000${names.b}`, () => typeCountsRaw(messages, names));
+}
+
+export function emojiTrend(messages: Message[]): ReturnType<typeof emojiTrendRaw> {
+  return memoOn(messages, "emojiTrend", () => emojiTrendRaw(messages));
+}
+
+/** 何件目から数えるか（日付が違っても、同じところから始まるなら同じ結果なので、覚える名前をそろえる） */
+function startIndex(messages: Message[], fromDate: string): number {
+  let lo = 0;
+  let hi = messages.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (messages[mid].date < fromDate) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+export function hotConversation(messages: Message[], fromDate: string): ReturnType<typeof hotConversationRaw> {
+  return memoOn(messages, `hotConversation@${startIndex(messages, fromDate)}`, () => hotConversationRaw(messages, fromDate));
+}
+
+/** 盛り上がった話をもう計算してあるか（概要で、まだなら最初の表示のあとに計算するため） */
+export function hotConversationReady(messages: Message[], fromDate: string): boolean {
+  return memoHas(messages, `hotConversation@${startIndex(messages, fromDate)}`);
+}
+
+export function monthlyStats(RAW: DayStat[]): ReturnType<typeof monthlyStatsRaw> {
+  return memoOn(RAW, "monthlyStats", () => monthlyStatsRaw(RAW));
+}
+
+export function calendarDays(RAW: DayStat[]): ReturnType<typeof calendarDaysRaw> {
+  return memoOn(RAW, "calendarDays", () => calendarDaysRaw(RAW));
+}
+
+/** 送った人を指定して（null ならふたりとも）よく使った言葉を数える。人ごとの結果も使い回す */
+export function wordRankingFor(messages: Message[], sender: string | null, limit = 12): { word: string; count: number }[] {
+  if (!sender) return wordRanking(messages, limit);
+  return memoOn(messages, `wordRankingFor:${sender}:${limit}`, () =>
+    topCounts(wordCounts(messages).bySender.get(sender) ?? EMPTY_COUNTS, limit).map(([word, count]) => ({ word, count })),
+  );
 }
