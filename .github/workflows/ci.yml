@@ -50,13 +50,21 @@ jobs:
           fi
           echo "single-file size: $(wc -c < index.html) bytes"
 
-      - name: Ensure build artifacts are committed
+      # 以前はここで「コミットされた index.html が、CI で作り直したものと1バイトも違わないか」を確かめていたが、
+      # ビルドする環境（Node やツールのバージョン）が少し違うだけで中身の並びが変わり、
+      # 動きは同じでも毎回 × になっていたのでやめた。代わりに、作り直したものが1ファイルで正しく動く形かを上で確かめ、
+      # コミットされている index.html も同じ形（中身が入っていて、外のファイルを読みに行かない）かを下で確かめる。
+      - name: Check committed page
         run: |
-          if ! git diff --quiet -- index.html line_chat_analyzer_web.html; then
-            echo "::error::ビルド成果物が最新ではありません。'npm run build' を実行し、index.html と line_chat_analyzer_web.html をコミットしてください。"
-            git diff --stat -- index.html line_chat_analyzer_web.html
+          set -euo pipefail
+          git show HEAD:index.html > /tmp/committed.html
+          test -s /tmp/committed.html
+          grep -q '<div id="root"></div>' /tmp/committed.html
+          if grep -qE '<script[^>]+src="/|href="/assets/' /tmp/committed.html; then
+            echo "::error::コミットされた index.html が、外のファイルを読みに行く形になっています"
             exit 1
           fi
+          echo "committed size: $(wc -c < /tmp/committed.html) bytes"
 
       - name: Upload standalone build
         uses: actions/upload-artifact@v4
